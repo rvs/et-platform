@@ -1,0 +1,41 @@
+# Linux for the ET-SoC-1 Maxion: the PU PLIC is shared with the Service Processor and the Master Minion.
+# The PLIC driver writes priority 1 to every source at probe; with esperanto,keep-priorities on the PLIC
+# node it leaves them alone (the sources Linux uses get priority 1 when they are unmasked). Required.
+# Against Linux 6.12.y; build-linux.sh applies it (patch -p1).
+--- a/drivers/irqchip/irq-sifive-plic.c
++++ b/drivers/irqchip/irq-sifive-plic.c
+@@ -72,6 +72,7 @@
+ 	unsigned long plic_quirks;
+ 	unsigned int nr_irqs;
+ 	unsigned long *prio_save;
++	bool keep_priorities;
+ 	u32 gsi_base;
+ 	int acpi_plic_id;
+ };
+@@ -565,6 +566,8 @@
+ 	priv->regs = regs;
+ 	priv->gsi_base = gsi_base;
+ 	priv->acpi_plic_id = id;
++	priv->keep_priorities = is_of_node(fwnode) &&
++		of_property_read_bool(to_of_node(fwnode), "esperanto,keep-priorities");
+ 
+ 	priv->prio_save = bitmap_zalloc(nr_irqs, GFP_KERNEL);
+ 	if (!priv->prio_save) {
+@@ -642,8 +645,15 @@
+ done:
+ 		for (hwirq = 1; hwirq <= nr_irqs; hwirq++) {
+ 			plic_toggle(handler, hwirq, 0);
+-			writel(1, priv->regs + PRIORITY_BASE +
+-				  hwirq * PRIORITY_PER_ID);
++			/*
++			 * A PLIC shared with other agents (ET-SoC-1: the Service
++			 * Processor and the Master Minion sit on contexts of the
++			 * same PLIC) keeps its source priorities; the sources this
++			 * kernel uses get theirs in plic_irq_unmask().
++			 */
++			if (!priv->keep_priorities)
++				writel(1, priv->regs + PRIORITY_BASE +
++					  hwirq * PRIORITY_PER_ID);
+ 		}
+ 		nr_handlers++;
+ 	}

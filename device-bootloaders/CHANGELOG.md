@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`services/maxion_service.c`): the host stages an image through BAR0 and stops/starts the
   cores (L2 = I/O-shire cache evicted by the SP in between). Study and results in
   `doc/Maxion/MaxionBringup.md`.
+- Maxion Phase D: Linux 6.12.112 build/config/errata patches, BusyBox initramfs,
+  host-staged `fw_jump` and Linux DT (`src/Maxion/linux/`). Single-core and four-CPU
+  Sv39 boots, ttyS0 interrupts on each CPU, and CPU hotplug verified on silicon.
+  Requires exclusive ownership of the high-DRAM test window (not host-reserved).
 ### Changed
 - [SW-21990] fix of retry logic in thermal power monitor to avoid infinite retries
 - [SW-22053] Move enabling of PMIC interrupts to the end of the SP boot sequence
@@ -27,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 ### Fixed
 - `Maxion_Reset_Cold_Assert()` / `Maxion_Reset_Warm_Uncore_Assert()` cleared the wrong bit.
+- Maxion PLIC DT uses address-indexed S/M contexts, not logical target IDs; UART1
+  is reinitialized by BL2 START so Linux termios settings do not survive a restart.
 ### Security
 
 ## [0.21.0] - 2024-09-25

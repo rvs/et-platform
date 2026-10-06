@@ -1,0 +1,35 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: Apache-2.0
+# Development initramfs: unauthenticated local console, no persistent storage.
+/bin/busybox mkdir -p /proc /sys /dev /tmp /etc /sbin /usr/bin /usr/sbin
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+/bin/busybox --install -s
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/ TERM=vt100
+hostname maxion
+
+echo
+echo "=== Linux on the ET-SoC-1 Maxion cores ==="
+uname -a
+echo "--- cpus:"
+grep -E "^processor|^hart[[:space:]]*:|^mmu" /proc/cpuinfo
+echo "--- memory:"
+free -m
+echo "--- interrupts:"
+cat /proc/interrupts
+echo "--- cmdline: $(cat /proc/cmdline)"
+echo "--- CPU-affinity smoke test (not a stress test)"
+for dir in /sys/devices/system/cpu/cpu[0-9]*; do
+    [ ! -f "$dir/online" ] || [ "$(cat "$dir/online")" = 1 ] || continue
+    cpu=${dir##*cpu}
+    taskset -c "$cpu" sh -c '
+        i=0
+        while [ "$i" -lt 20000 ]; do i=$((i+1)); done
+        printf "loop PASS, "
+        grep Cpus_allowed_list /proc/self/status
+    ' || echo "CPU $cpu smoke test FAILED"
+done
+echo "--- uptime: $(cut -d' ' -f1 /proc/uptime) s"
+echo "Shell on /dev/console. Do not open hvc0 and ttyS0 together: they share UART1."
+exec setsid cttyhack sh -l

@@ -1,17 +1,19 @@
 # Running code on the ET-SoC-1 Maxion cores (OpenSBI / Linux bring-up)
 
-Status 2026-10-06: **OpenSBI v1.9 runs on all four Maxion harts of the PCIe dev card
-(hart 0 cold-boots, harts 1-3 come up through SBI HSM `hart_start`), the S-mode test
-payload talks to it through SBI calls, output on PU UART1 (ttyUSB3), and the host can
-stage a new image through BAR0 and reboot the cores at any time with one DM command
-(`et-maxion boot IMAGE --harts 0xf`, no reflash, Master Minion unaffected).**
-Sections 1-5 are the study that preceded it (hardware facts, code trace, errata),
-section 0 has the results and the recipe, section 6 the remaining plan.
+Status 2026-10-06: **Linux 6.12.112 boots to a BusyBox shell on all four Maxions,
+and with `maxcpus=1`. UART1 is interrupt-driven (`ttyS0`); IRQ affinity works on each
+CPU and CPU3 hotplug works. OpenSBI `fw_jump`, Image, DTB and initramfs are staged
+through BAR0 with no reflash.** See `src/Maxion/linux/README.md` for the build/boot
+recipe, exact RTL findings and limits. **High Linux RAM is not reserved from the
+host allocator: exclusive card access is mandatory.**
 
-## 0. Results (phases A, B and C done on the card, 2026-10-05/06)
+Sections 1-5 retain the hardware study; section 0 records the results and section 6
+the progression. Phases A-D are bring-up milestones, not production validation.
 
-### 0.1 What runs now
-`~/work/mx-out/flash-maxion-opensbi.bin` (OTA'd, active): SP BL2 *linux* variant from
+## 0. Results (phases A-D done on the card, 2026-10-05/06)
+
+### 0.1 Phase B reference boot
+`~/work/mx-out/flash-maxion-opensbi.bin` (original Phase B image): SP BL2 *linux* variant from
 this tree + local patches 0001/0003, minions 0.25.1, plus a `MAXION_BL1` flash region
 holding OpenSBI `fw_payload` (generic platform, DTS from `src/Maxion/opensbi/`) with a
 tiny S-mode hello payload. At every boot (`logs/maxion-opensbi/`):
@@ -79,6 +81,55 @@ Things that had to be solved for this to work:
 * The SP's runtime log goes to the DM trace buffer, not to ttyUSB1:
   `dev_mngt_service -m DM_CMD_SET_DM_TRACE_RUN_CONTROL -t SP:extract` -> `dev0_traces.txt`.
 
+### 0.1c Phase D: Linux, including the interrupt-driven UART
+
+`src/Maxion/linux/` contains the Linux config/patches and initramfs recipe;
+`src/Maxion/opensbi/build-opensbi.sh` now also builds `fw_jump`. The Linux launcher
+in sibling `et-dev` generates the external DTB, including the actual initrd range:
+
+```
+et-dev/bin/et-mxlinux --exclusive
+# After boot:
+et-dev/bin/et-mxsh -t 3 'uname -a' 'cat /proc/interrupts'
+```
+
+Layout: firmware `0x8004200000`, Image `0x8600200000`, DTB `0x860f000000`,
+initramfs `0x8610000000`; Linux RAM is `[0x8600000000,0x8640000000)` (1 GiB).
+**Correction to the earlier plan:** this high range is inside the host-managed
+allocator. It only avoids small allocations; it is not a carveout. No SDK workload
+or OTA may run concurrently. Restore the hello payload after testing, or implement
+a real MM/host memory reservation before attempting coexistence.
+
+Findings:
+* **PLIC remapping, not missing interrupt wiring:** local RTL `ios_plic.v`
+  (`pu_target_idx`, RTLMIN-3266) maps register contexts 0..7 to
+  **S0,M0,S1,M1,S2,M2,S3,M3**. Logical target numbers are different. The DT initially
+  used those target numbers as context indices, then had M/S reversed. Fixing the
+  order gives real UART1 interrupts. No extra interrupt router or UART driver patch
+  was required. Full RTL path references are in the Linux README.
+* **Do not share UART1 between hvc0 and ttyS0.** Both read its RX FIFO and ttyS0
+  changes its divisor. The mixed-driver tests were misleading; the isolated
+  `earlycon=sbi console=ttyS0,115200n8 no4lvl` test succeeds. BL2 START now restores
+  UART1, which otherwise retains Linux's baud setting across Maxion warm reset.
+* **stval/mtval erratum:** the first kernel Oops was a vmalloc stack address
+  `ffffffc600060000` reported as `0000ffc600060000`. Trap-entry sign extension fixes
+  the missing vmalloc retry. The kernel patch is restricted to a dedicated Maxion
+  build, with a matching vendor/arch-specific OpenSBI patch. It is not a complete
+  security workaround for noncanonical addresses.
+* **Linux also rewrites PLIC priorities at probe.** The keep-priorities DT property
+  needs a kernel patch as well as the OpenSBI patch, to preserve SP/MM sources.
+
+Validation: `logs/mxlinux-rtl1` (SMP, UART IRQ affinity on all CPUs, CPU3 hotplug),
+`logs/mxlinux-single` (one CPU), `logs/mxlinux-smp-clean` (clean source rebuild with
+only required patches, four pinned loops, 64 MiB random-file checksums agree on all
+CPUs). No persistent storage, DMA, networking, Sv48 or extended stress is claimed.
+Resident flash `flash-maxion-opensbi3.bin` contains the restart-safe BL2 and hello
+payload; Linux is host-staged, not flashed.
+After testing, a host-staged hello was restored (`logs/mxlinux-restore-staged`) and
+PVT/code-loading tests passed. Warm `START entry=0` from flash failed after Linux
+(`mcause=2` at `0x80042003f6`, cause not yet established); use a complete
+host-staged `fw_payload.bin` for recovery, not that flash-reload path.
+
 ### 0.2 Facts established on silicon
 | item | value |
 |---|---|
@@ -91,7 +142,7 @@ Things that had to be solved for this to work:
 | CLINT mtime | ~3.730 MHz measured against the RTOS tick = **uncore clock 933.33 MHz / 250 = 3 733 333 Hz** (DT `timebase-frequency`); it scales with the uncore PLL |
 | DRAM | the Maxion reads what the SP wrote through the 0xC0 alias (probe = OpenSBI header); `amoadd.w` and `lr.w/sc.w` on cached DRAM work |
 | **debug mode** | **the cores leave reset in debug mode.** `dcsr`/`dpc` are writable, interrupts are masked and every exception (`ecall`, illegal instruction, unimplemented CSR) hangs the core: debug-mode exceptions go to the debug ROM at 0x0 whose module the SP keeps in reset (`rm_max_warm.debug_rstn = 0`). `dcsr.prv = M; dpc = continuation; dret` fixes it; the original cosim stub did exactly that ("start kernel and exit debug"). Found with the stub's CSR/trap self-test (`MAXION_BOOT_FLAG_CSR_TEST`) after OpenSBI hung in `hart_detect_features()` at the first CSR that must trap (`menvcfg`). |
-| PU PLIC sharing | OpenSBI's cold init zeroes all 41 source priorities; harmless because the MM registers its sources later and the SP uses only the SPIO PLIC; verified with the SDK tests |
+| PU PLIC sharing | OpenSBI and Linux need keep-priorities patches to avoid rewriting SP/MM sources on Maxion restart. Address contexts 0..7 = S0,M0,...,S3,M3; MM = 32/33, SP = 64/65. |
 | MAXION_BL1 flash region | accepted by the OTA path (`verify_image_regions`), scanned by BL2, loaded by `load_firmware()`; 316 KB region appended as region 22 of each partition |
 | SBI HSM | `hart_start` of harts 1..3 from the S-mode payload works (OpenSBI's software HSM, harts wait in `sbi_hsm_hart_wait` on an IPI) |
 | I/O-shire cache ops | `SC_IDX_COP_SM_CTL` L2_EVICT on banks 0..3 of shire 254 from the SP: goes idle within the poll window, no errors |
@@ -155,7 +206,7 @@ ch. 2/3, `etsoc-hal/include/hwinc/{hal_device.h,sp_cru_reset.h,sp_cru.h,sp_misc.
   | R_MX_BUS_ERR0..3 | 0x20_0000.. | per-core bus error / MCE unit (interrupt enables default off) |
   | R_MX_GLOBAL_ATOMIC0..3 | 0x30_0000.. | atomic units |
   | R_MX_CLINT | 0x200_0000 (64K) | standard CLINT: msip0..3 @+0, mtimecmp0..3 @+0x4000, mtime @+0xBFF8 (also readable by the SP) |
-  | R_PU_PLIC | 0x1000_0000 (32M) | shared PU PLIC, 41 sources (UART1 = 15). Targets: 0/1 SP cascade, **2+2n M-mode / 3+2n S-mode of Maxion n**, 10/11 Minion |
+  | R_PU_PLIC | 0x1000_0000 (32M) | shared PU PLIC, 41 sources (UART1 = 15). Logical targets: 0/1 SP, 2+2n/3+2n Maxion M/S, 10/11 Minion. **Register contexts differ:** Maxion S/M = 2n/2n+1, Minion S/M = 32/33, SP = 64/65 (section 0.1c) |
   | R_PU_UART1 | 0x1200_7000 | **Maxion console** (datasheet 6.4.2), DW_apb_uart, `reg-shift=2`, `reg-io-width=4`, sclk 25 MHz |
   | R_PU_STATIC | 0x1400_0000 (256K) | SRAM "for use only by the Maxion cores and the SP" |
   | R_PU_MBOX_MX_SP | 0x3000_0000 (4K) | Maxion->SP mailbox SRAM (proven writable from Maxion) |
@@ -400,64 +451,33 @@ during a firmware update, it is BAR0 offset 0x1FF000 for the host (phase C), it
 does not overlap minion code/data (< 0x80_0400_0000) nor the trace buffers
 (>= 0x80_0440_1000). For a kernel use the host-managed DRAM above
 0x80_0580_1000 (`HOST_MANAGED_DRAM_START`) or 0x81_0000_0000 and carve it out of
-what the SP advertises to the host in `DIR_Generic_Attributes_Init()`.
+the MM/ops host-managed memory range advertised to the host (see
+`MM_Config_Init()` and its DIR memory-region setup).
 
-### Phase C - iterate without reflashing (host-staged images) -- DONE 2026-10-06 (section 0.1b)
-* The stock `et-driver` already exposes `ETSOC1_IOCTL_FW_UPDATE`, which copies a
-  user buffer into the scratch region (BAR0 + 0) without telling the SP anything;
-  staging `fw_payload.bin` at scratch offset 0x1FF000 (prefix with zeros, or
-  mmap `/sys/bus/pci/devices/.../resource0` directly) puts it at
-  0x80_0420_0000.
-* Add `DM_CMD_MAXION_BOOT {entry, dtb, hartmask, flags}` (next free id is 74,
-  taken by local patch 0003 -> use 75; template: that patch) handled in
-  `command_dispatcher.c`: `Maxion_Reset_Warm_Core_Assert()`,
-  `Maxion_Set_Boot_Params(...)`, `Maxion_Clear_Boot_Status()`,
-  `Maxion_Reset_Warm_Core_Release()`, reply with the mailbox status after a
-  delay (reuse `Maxion_Report_Boot_Status()`), plus `DM_CMD_MAXION_STATUS`.
-  A host tool can be modelled on `work/et-dev/host/et-pvt-top` (speaks
-  `ETSOC1_IOCTL_PUSH_SQ/POP_CQ` directly).
-* Caveats: (a) OpenSBI's `plic_cold_irqchip_init()` zeroes the priority of all
-  41 PU PLIC sources; harmless at phase A/B time (the Master Minion registers
-  its sources - PCIe message 33, PU timers - later), but a re-boot of the Maxion
-  while the MM runs would kill MM interrupts -> patch OpenSBI to skip the
-  priority reset (or drop the PLIC node from the DTB until Linux). Linux's PLIC
-  driver only touches its own contexts' enables/thresholds and the priorities
-  of sources it uses; keep UART1 (15) and friends Maxion-only.
-  (b) After the host rewrote DRAM, stale lines may sit in the I/O-shire L2 and in
-  L3 from the previous run: boot from the 0xC0 alias (L3 bypass) and/or have
-  the SP re-run `Maxion_Shire_Cache_Partition()`/flush before release.
-  (c) The "warm" re-boot keeps the uncore/L2/PLL state; a cold reset
-  (`rm_max_cold`) requires the whole `Maxion_Init()` again.
+### Phase C - host-staged images -- DONE 2026-10-06 (section 0.1b)
 
-### Phase D - Linux (single core first)
+Implemented as `DM_CMD_MAXION_CTL` (75), STATUS/STOP/START/WAKE. STOP asserts core
+warm reset and evicts the four I/O-shire L2 banks **before** the host writes through
+BAR0. START reinstalls the stub/parameters and wakes the selected harts. Shared PLIC
+priority preservation is required on every restart. The full uncore/PLL setup stays
+resident; a cold reset still requires `Maxion_Init()`.
 
-Additional inputs from phases B/C: priv 1.11 core (no Sstc: Linux uses the SBI timer via
-OpenSBI, fine), 8 PMPs, `medeleg` 0xb109 / `mideleg` 0x222 as set by OpenSBI, all four
-harts leave debug mode in the stub and SBI HSM `hart_start` works, so SMP boot is
-possible from the start (keep `maxcpus=1` as a fallback). Memory: the 4 MiB scratch
-window is too small for a kernel + initramfs; stage them higher in DRAM through BAR0
-(`et-maxion write IMG --addr A`, anything in [0x80_0400_1000, 0x87_0400_2000)) in a
-range the host runtime does not hand out (it allocates upwards from
-`HOST_MANAGED_DRAM_START` 0x80_0580_1000), e.g. 1 GiB at 0x86_0000_0000, and describe it
-in the DTS `memory` node with OpenSBI's own 2 MiB at 0x80_0420_0000 reserved. Build
-OpenSBI as `fw_jump` (or `fw_payload` with the kernel) with `FW_FDT_PATH` to the Linux
-DTS; `earlycon=sbi console=ttyS0` on UART1 (keep `current-speed = <0>` so the divisor is
-not reprogrammed), initramfs in the DT `linux,initrd-start/end`.
-* Kernel: `rv64imafdc`, Sv39 (Sv48 if `misa`/satp probing says so), `console=ttyS0`
-  (`8250_dw`, DLF-capable) and `earlycon=sbi` (an `earlycon=uart8250,...`
-  would reprogram an integer divisor), 2 MB aligned load address, FW_JUMP or
-  FW_PAYLOAD. DTS: `etsoc1-maxion.dts` + a real `memory@` node, other PU
-  peripherals (I2C/SPI/I3C/GPIO/eMMC/USB are in the PU space but are shared
-  resources - the PRM says the eMMC and USB are for the Maxion/MM).
-* 1 CPU + `MAXSHIRE_DEFEATURE_PROBES = 1` because of errata 3.33; then try SMP.
-* Memory coexistence: either run without the ET compute runtime, or reserve a
-  DRAM range in the SP (shrink what `DIR` advertises as host-managed DRAM) and
-  pass only that in the DT.
-* mtime rate, hart ids, PLIC contexts are all confirmed in phase A/B.
+### Phase D - Linux single-core/SMP -- DONE 2026-10-06 (section 0.1c)
+
+See `src/Maxion/linux/README.md`. Tested: Linux 6.12.112, static BusyBox 1.37.0,
+Sv39 (`no4lvl`), one/four CPUs, SBI timers/IPIs, interrupt-driven UART1, CPU affinity
+and hotplug. OpenSBI `fw_jump` uses the external host-staged DTB; it does **not**
+embed the hello DTB in the Linux boot path.
+
+Next: explicitly reserve RAM in the MM/host-advertised allocator before concurrent
+SDK use, audit remaining hardware errata and extend stress tests, then add storage
+or networking only with a checked DMA/coherency/memory-ownership design. No DMA32
+RAM is supplied by this test DT; allocation warnings are expected and DMA devices
+are not supported by this bring-up.
 
 ## 7. What is in this tree now (run on the card, see section 0)
 
-* `src/Maxion/Bootrom/bootrom.S` - new stub (1180 bytes). Contract with the SP
+* `src/Maxion/Bootrom/bootrom.S` - bring-up stub. Contract with the SP
   documented at the top of the file: parameter block at boot RAM + 0x1F80
   (magic/entry/dtb/hartmask/flags/probe), status in the mailbox (stage and
   mhartid per slot, trap record, misa/mvendorid/marchid/mimpid/mtime, probe
@@ -468,12 +488,14 @@ not reprogrammed), initramfs in the DT `linux,initrd-start/end`.
   `Maxion_Clear_Boot_Status()`, `Maxion_Read_Mtime()`,
   `Maxion_Load_Next_Stage()` (only if a `MAXION_BL1` region exists in the active
   partition), `Maxion_Report_Boot_Status()`, `Maxion_Boot(hartmask, flags)`.
-  `main.c` calls `Maxion_Boot(0x1, 0)` (only hart 0 enters the next stage).
+  `main.c` calls `Maxion_Boot(0xF, 0)` (all four harts enter the next stage).
+  `Maxion_Start()` additionally restores PU UART1 before releasing the cores.
 * `driver/reset.c`: assert-side fixes, debug reset helpers.
 * `services/firmware_loader.c` + `key_derivation_data.h`: MAXION_BL1 case.
-* `src/Maxion/opensbi/`: `etsoc1-maxion.dts`, `payload_hello.S`,
-  `build-opensbi.sh` (tested with OpenSBI master 6ad246a + gcc 11.4
-  riscv64-linux-gnu: `fw_payload.bin` 590 KB, `maxion_bl1.img` 322 KB).
+* `src/Maxion/opensbi/`: `etsoc1-maxion.dtsi`, hello DTS/payload, required
+  patches and `build-opensbi.sh` (`fw_payload` and `fw_jump`, OpenSBI 6ad246a).
+* `src/Maxion/linux/`: external Linux DTS, kernel config/patches, initramfs and
+  tested build/boot instructions.
 
 Build check used (same container as `work/et-dev/bin/et-build`):
 ```

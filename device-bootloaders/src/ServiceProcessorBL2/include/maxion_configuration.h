@@ -26,8 +26,10 @@ void Maxion_Initialize_Boot_Code(void);
 void Maxion_Check_If_Booted(void);
 void Maxion_SetVoltage(uint8_t voltage);
 
-/* Boot stub parameter block flags (bootrom.S P_FLAGS) */
-#define MAXION_BOOT_FLAG_QUIET 0x1u
+/* Boot stub parameter block flags (bootrom.S P_FLAGS, low byte is passed to the stub) */
+#define MAXION_BOOT_FLAG_QUIET    0x1u /* no banner on PU UART1 */
+#define MAXION_BOOT_FLAG_CSR_TEST 0x2u /* run the CSR/trap self-test, results printed by Maxion_Report_Boot_Status() */
+#define MAXION_BOOT_FLAG_NO_DRET  0x4u /* stay in debug mode (diagnostics only: every exception then hangs the core) */
 /* Maxion_Boot() only: program MAX_RESET_BOOT_VECTOR = R_MX_ROM before the release (SP side, not passed to the stub) */
 #define MAXION_BOOT_FLAG_SET_BOOT_VECTOR 0x100u
 

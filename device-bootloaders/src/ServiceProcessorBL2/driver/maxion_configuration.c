@@ -269,13 +269,21 @@ void Maxion_Check_If_Booted(void)
 #define MAXION_MB_TRAP_EPC   0x058u
 #define MAXION_MB_TRAP_TVAL  0x060u
 #define MAXION_MB_TRAP_COUNT 0x068u
+#define MAXION_MB_AMO        0x0B0u
+#define MAXION_MB_LRSC       0x0B8u
+#define MAXION_MB_NEXT_MARK  0x0F0u /* next stage progress marker (u32) + 0xF8 mcause, 0x100 mepc, 0x108 mtval */
 #define MAXION_MB_PROBE      0x080u
 #define MAXION_MB_MISA       0x088u
 #define MAXION_MB_MVENDORID  0x090u
 #define MAXION_MB_MARCHID    0x098u
 #define MAXION_MB_MIMPID     0x0A0u
 #define MAXION_MB_MTIME      0x0A8u
-#define MAXION_MB_STATUS_SIZE 0x100u
+#define MAXION_MB_CSRTEST    0x120u /* 13 x {u64 status, u64 value|mcause}, see bootrom.S step 5b */
+#define MAXION_MB_MTVEC      0x0C0u
+#define MAXION_MB_TRAP_SEEN  0x0C8u
+#define MAXION_MB_DRET       0x0D0u /* 0xD1 before, 0xD2 after the stub's dret */
+#define MAXION_MB_CSRTEST_N  14u
+#define MAXION_MB_STATUS_SIZE 0x200u
 
 #define MAXION_MTIME_ADDR (R_MX_CLINT_BASEADDR + 0xBFF8u)
 
@@ -380,13 +388,45 @@ void Maxion_Report_Boot_Status(uint64_t mtime_before, uint32_t elapsed_ms)
               mbox_read64(MAXION_MB_MISA), mbox_read64(MAXION_MB_MVENDORID),
               mbox_read64(MAXION_MB_MARCHID), mbox_read64(MAXION_MB_MIMPID),
               mbox_read64(MAXION_MB_MTIME));
-    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: probe value=0x%lx\r\n", mbox_read64(MAXION_MB_PROBE));
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: probe value=0x%lx amoadd=0x%lx lr/sc=0x%lx\r\n",
+              mbox_read64(MAXION_MB_PROBE), mbox_read64(MAXION_MB_AMO), mbox_read64(MAXION_MB_LRSC));
+    if (ioread32(R_PU_MBOX_MX_SP_BASEADDR + MAXION_MB_NEXT_MARK) != 0) /* OpenSBI built with the progress-marker patch */
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: next stage marker=0x%x csr=0x%x cause=0x%x epc=0x%lx tval=0x%lx\r\n",
+              ioread32(R_PU_MBOX_MX_SP_BASEADDR + MAXION_MB_NEXT_MARK),
+              ioread32(R_PU_MBOX_MX_SP_BASEADDR + MAXION_MB_NEXT_MARK + 4),
+              ioread32(R_PU_MBOX_MX_SP_BASEADDR + MAXION_MB_NEXT_MARK + 8),
+              mbox_read64(MAXION_MB_NEXT_MARK + 16), mbox_read64(MAXION_MB_NEXT_MARK + 24));
     if (trap_count != 0)
     {
         Log_Write(LOG_LEVEL_CRITICAL,
                   "MAXION: TRAP(s)=%lu hart=%lu mcause=0x%lx mepc=0x%lx mtval=0x%lx\r\n", trap_count,
                   mbox_read64(MAXION_MB_TRAP_HART), mbox_read64(MAXION_MB_TRAP_CAUSE),
                   mbox_read64(MAXION_MB_TRAP_EPC), mbox_read64(MAXION_MB_TRAP_TVAL));
+    }
+    /* CSR probe self-test: which CSR reads trap (as they should when unimplemented) and which hang */
+    {
+        static const char *const names[MAXION_MB_CSRTEST_N] = {
+            "ecall", "illegal", "mvendorid", "mcounteren", "mcountinhibit", "scountovf", "mtopi",
+            "stimecmp", "mstateen0", "sstateen0", "mcyclecfg", "tselect", "mseccfg", "menvcfg"};
+        if (ioread32(R_PU_MBOX_MX_SP_BASEADDR + MAXION_MB_DRET) != 0xD2u || mbox_read64(MAXION_MB_CSRTEST) != 0)
+        {
+            Log_Write(LOG_LEVEL_CRITICAL,
+                      "MAXION: mtvec readback=0x%lx trap handler entered=%s dret marker=0x%x (0xd2 = left debug mode)\r\n",
+                      mbox_read64(MAXION_MB_MTVEC), mbox_read64(MAXION_MB_TRAP_SEEN) == 7 ? "yes" : "no",
+                      ioread32(R_PU_MBOX_MX_SP_BASEADDR + MAXION_MB_DRET));
+        }
+        for (uint32_t i = 0; i < MAXION_MB_CSRTEST_N; i++)
+        {
+            uint64_t st = mbox_read64(MAXION_MB_CSRTEST + 16u * i);
+            uint64_t v = mbox_read64(MAXION_MB_CSRTEST + 16u * i + 8u);
+            if (st == 0)
+            {
+                continue; /* not reached (or test skipped) */
+            }
+            Log_Write(LOG_LEVEL_CRITICAL, "MAXION: csrtest %2u %-14s %s%s0x%lx\r\n", i, names[i],
+                      st == 1 ? "HUNG" : st == 2 ? "ok value=" : "trap mcause=", st == 1 ? " " : "",
+                      st == 1 ? 0 : v);
+        }
     }
     /* CLINT mtime rate, needed for the "timebase-frequency" DT property */
     if (elapsed_ms != 0)
@@ -402,10 +442,9 @@ void Maxion_Boot(uint64_t hartmask, uint64_t flags)
     uint64_t mtime_before;
     const uint32_t settle_ms = 1000u;
 
-    /* The cores are known to start at R_MX_ROM (0x10000) although the documented reset value
-       of MAX_RESET_BOOT_VECTOR is 0 (the ROM may set it). Log what we find and only write it
-       when explicitly asked, so the default flow stays identical to the silicon-proven one. */
-    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: MAX_RESET_BOOT_VECTOR = 0x%x_%08x\r\n",
+    /* The cores start at R_MX_ROM (0x10000): the ROM programs MAX_RESET_BOOT_VECTOR to it
+       (read back on silicon), so we only write it when explicitly asked. */
+    Log_Write(LOG_LEVEL_INFO, "MAXION: MAX_RESET_BOOT_VECTOR = 0x%x_%08x\r\n",
               ioread32(R_SP_MISC_BASEADDR + SPIO_MISC_ESR_MAX_RESET_BOOT_VECTOR_HI_OFFSET),
               ioread32(R_SP_MISC_BASEADDR + SPIO_MISC_ESR_MAX_RESET_BOOT_VECTOR_LO_OFFSET));
     if (flags & MAXION_BOOT_FLAG_SET_BOOT_VECTOR)

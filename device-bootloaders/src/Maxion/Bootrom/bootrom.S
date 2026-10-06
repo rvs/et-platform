@@ -21,7 +21,10 @@
 //     prints a banner on PU UART1 (0x12007000 == FT4232H channel "UART 3",
 //     115200 8N1, already programmed by SP BL2), writes the legacy
 //     0xDEADBEEF "I booted" marker, optionally reads one 64-bit word from
-//     a probe address (DRAM visibility test) and then
+//     a probe address (DRAM visibility test, plus amoadd/lr-sc checks),
+//     LEAVES DEBUG MODE with dret (the cores reset into debug mode, where any
+//     exception hangs -- see step 5a), optionally runs a CSR/trap self-test,
+//     and then
 //   * jumps to the next stage (OpenSBI, ...) with the usual RISC-V boot
 //     contract: a0 = mhartid, a1 = DTB address, a2 = parameter block.
 //     Harts whose bit in P_HARTMASK is clear (or when P_ENTRY == 0) park.
@@ -36,6 +39,8 @@
 //   +0x18 hartmask   bit i set: hart with (mhartid & 3) == i may jump to entry
 //                    (secondaries sleep in wfi: write CLINT msip[i] to wake them)
 //   +0x20 flags      bit 0: quiet (no banner)
+//                    bit 1: run the CSR/trap self-test (results at mailbox +0x120)
+//                    bit 2: do NOT dret out of debug mode (diagnostics only, see 5a)
 //   +0x28 probe      if != 0: the primary hart loads 8 bytes from here before jumping
 //
 // Mailbox R_PU_MBOX_MX_SP (0x0_3000_0000), written by the harts, u32/u64 LE:
@@ -43,6 +48,8 @@
 //   +0x008 u64 hart_stage[4]   1 = alive, 2 = banner done, 3 = jumped  (slot = mhartid & 3)
 //   +0x028 u64 hart_id[4]      raw mhartid of the hart in each slot
 //   +0x048 u64 trap_hart, +0x50 mcause, +0x58 mepc, +0x60 mtval, +0x68 count
+//   +0x0B0 u64 amoadd.w(0) result on the probe word, +0xB8 lr/sc result
+//   +0x0F0..0xFF  not written by the stub: the next stage may put progress markers here
 //   +0x080 u64 probe value, +0x88 misa, +0x90 mvendorid, +0x98 marchid,
 //   +0x0A0 mimpid, +0x0A8 mtime (CLINT 0x0200_BFF8) at boot
 //
@@ -74,6 +81,13 @@
         .equ MB_MARCHID,        0x098
         .equ MB_MIMPID,         0x0A0
         .equ MB_MTIME,          0x0A8
+        .equ MB_AMO,            0x0B0   // amoadd.w result on the probe word
+        .equ MB_LRSC,           0x0B8   // [63:32] sc.w result, [31:0] lr.w value
+        .equ MB_MTVEC,          0x0C0   // mtvec read back after writing &trap_entry
+        .equ MB_TRAP_SEEN,      0x0C8   // 0x7 as soon as trap_entry is reached (any trap)
+        .equ MB_DRET,           0x0D0   // 0xD1 before dret, 0xD2 after it
+        .equ MB_CSRTEST,        0x120   // 16 B per csr_test_table entry (see step 5b)
+        // 0x0F0..0x0FF: free for the next stage (OpenSBI progress markers)
 
         .equ UART1,             0x12007000  // DW_apb_uart, 32-bit regs, stride 4
         .equ UART_THR,          0x00
@@ -86,6 +100,22 @@
 
 // store the 64-bit value in \reg at \off(\base) as two 32-bit stores
 // (the mailbox SRAM is only known to work with 32-bit accesses)
+        // one CSR-probe self-test entry (see step 5b): s11 -> 16-byte result slot
+        .macro  csr_test insn
+        li      t0, 1
+        st64_32 t0, s11, 0              // started
+        li      t4, 0
+        .word   \insn                   // csrr t4, csr  (or an illegal word); may trap -> handler
+        lw      t0, 0(s11)
+        li      t2, 3
+        beq     t0, t2, 1f              // trapped: handler already stored 3 + mcause
+        st64_32 t4, s11, 8
+        li      t0, 2
+        st64_32 t0, s11, 0              // done, no trap
+1:
+        addi    s11, s11, 16
+        .endm
+
         .macro  st64_32 reg, base, off
         sw      \reg, \off(\base)
         srli    t6, \reg, 32
@@ -97,6 +127,7 @@
         .globl   _start
 
 _start:
+        li      s11, 0                  // no expected trap (registers are undefined at reset)
         // 1. trap vector before touching anything else
         la      t0, trap_entry
         csrw    mtvec, t0
@@ -123,6 +154,8 @@ _start:
         //------------------------------------------------------------------
         csrr    t0, misa
         st64_32 t0, s1, MB_MISA
+        csrr    t0, mtvec               // what did the core keep of our mtvec write?
+        st64_32 t0, s1, MB_MTVEC
         csrr    t0, mvendorid
         st64_32 t0, s1, MB_MVENDORID
         csrr    t0, marchid
@@ -182,11 +215,23 @@ banner_done:
 
         beqz    s4, park                // no parameter block -> nothing more to do
 
-        // 5. optional probe read (DRAM visibility test)
+        // 5. optional probe read (DRAM visibility test) + atomics self-test on
+        //    the same word: amoadd.w with 0 (non-destructive) must return the
+        //    low word of the probe value; lr.w/sc.w storing the value back
+        //    must succeed (sc result 0).  Results in the mailbox.
         ld      t0, P_PROBE(s2)
         beqz    t0, 2f
         ld      t1, 0(t0)
         st64_32 t1, s1, MB_PROBE
+        amoadd.w t2, zero, (t0)
+        st64_32 t2, s1, MB_AMO
+        lr.w    t2, (t0)
+        sc.w    t3, t2, (t0)
+        slli    t3, t3, 32
+        li      t4, 0xffffffff
+        and     t2, t2, t4
+        or      t3, t3, t2              // [63:32] = sc result, [31:0] = lr value
+        st64_32 t3, s1, MB_LRSC
         ld      t0, P_FLAGS(s2)
         andi    t0, t0, 1
         bnez    t0, 2f
@@ -202,6 +247,57 @@ banner_done:
         la      a0, str_crlf
         jal     ra, puts
 2:
+        // 5b. trap path + CSR probe self-test (what OpenSBI's hart_detect_features
+        //     does with trap-and-skip).  For every entry of csr_test_table the
+        //     instruction is executed with s11 = &result; the trap handler
+        //     recognises s11 != 0 as an expected trap, records mcause, skips
+        //     the instruction (mepc += 4) and returns.  Result layout (16 B):
+        //     +0 status 1 = started, 2 = done (no trap), 3 = trapped; +8 value / mcause.
+        //     A CSR that hangs the core leaves its entry at "started".
+        // 5a. leave debug mode.  The Maxion cores come out of reset IN DEBUG
+        //     MODE (confirmed on silicon 2026-10-05): dcsr/dpc are writable, and
+        //     every exception (ecall, illegal instruction, ...) hangs the core
+        //     because debug-mode exceptions vector to the debug ROM at 0x0, which
+        //     the SP keeps in reset.  The original cosim stub did exactly this
+        //     ("start kernel and exit debug"): dcsr.prv = M, dpc = where to
+        //     continue, dret.  After it, traps and OpenSBI work.
+        //     Markers around it in the mailbox.
+        ld      t0, P_FLAGS(s2)
+        andi    t0, t0, 4               // flag bit 2: do NOT dret
+        bnez    t0, 3f
+        li      t0, 0xD1
+        sw      t0, MB_DRET(s1)
+        li      t0, 0x603               // prv = M (3), stoptime, stopcount (as in the cosim stub)
+        csrw    dcsr, t0
+        la      t0, 4f
+        csrw    dpc, t0
+        dret
+4:
+        li      t0, 0xD2                // we are past dret
+        sw      t0, MB_DRET(s1)
+3:
+        ld      t0, P_FLAGS(s2)
+        andi    t0, t0, 2               // flag bit 1: run the CSR/trap self-test
+        beqz    t0, csr_test_done
+        li      s11, MBOX + MB_CSRTEST
+        // csrr t4, <csr> == 0x00002e73 | (csr << 20).  Order: the one that hung OpenSBI last.
+        csr_test 0x00000073                     // 0: ecall from M-mode (mcause 11): does the trap path work at all?
+        csr_test 0x00000000                     // 1: defined-illegal instruction (mcause 2)
+        csr_test (0x00002e73 | (0xf11 << 20))   // 1: mvendorid (must not trap)
+        csr_test (0x00002e73 | (0x306 << 20))   // 2: mcounteren
+        csr_test (0x00002e73 | (0x320 << 20))   // 3: mcountinhibit (priv 1.11)
+        csr_test (0x00002e73 | (0xda0 << 20))   // 4: scountovf (Sscofpmf)
+        csr_test (0x00002e73 | (0xfb0 << 20))   // 5: mtopi (AIA)
+        csr_test (0x00002e73 | (0x14d << 20))   // 6: stimecmp (Sstc)
+        csr_test (0x00002e73 | (0x30c << 20))   // 7: mstateen0
+        csr_test (0x00002e73 | (0x10c << 20))   // 8: sstateen0
+        csr_test (0x00002e73 | (0x721 << 20))   // 9: mcyclecfg (Smcntrpmf)
+        csr_test (0x00002e73 | (0x7a0 << 20))   // 10: tselect (Sdtrig)
+        csr_test (0x00002e73 | (0x747 << 20))   // 11: mseccfg (Smepmp)
+        csr_test (0x00002e73 | (0x30a << 20))   // 12: menvcfg (priv 1.12) -- hung OpenSBI
+csr_test_done:
+        li      s11, 0
+
         // 6. hand-off
         ld      t0, P_ENTRY(s2)
         beqz    t0, park
@@ -268,8 +364,22 @@ park:
         //------------------------------------------------------------------
         // trap handler: record in mailbox, print once, park
         //------------------------------------------------------------------
-        .align  2
+        .align  8                       // 256 B: safe for any mtvec alignment constraint
 trap_entry:
+        li      t6, MBOX
+        li      t5, 7
+        sw      t5, MB_TRAP_SEEN(t6)    // "handler entered" (t5/t6 are scratch everywhere in the stub)
+        beqz    s11, 1f
+        // expected trap (CSR self-test): record, skip the instruction, resume
+        csrr    t0, mcause
+        st64_32 t0, s11, 8
+        li      t0, 3
+        st64_32 t0, s11, 0
+        csrr    t0, mepc
+        addi    t0, t0, 4
+        csrw    mepc, t0
+        mret
+1:
         li      s1, MBOX
         li      s3, UART1
         csrr    t0, mhartid

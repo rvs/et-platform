@@ -31,7 +31,9 @@ Phase D Linux (one/four CPUs, Sv39, interrupt-driven UART1) is documented in
   from Ubuntu is fine; the /opt/et bare-metal toolchain is not) and `dtc`. Also
   produces **`fw_jump.bin`**: same firmware load address,
   `FW_JUMP_ADDR=0x8600200000` (Linux Image), no embedded DTB. The boot stub supplies
-  the external Linux DTB in `a1`. Tested source:
+  the external Linux DTB in `a1`. The generic default `FW_JUMP_FDT_OFFSET=0x2200000`
+  relocates it to `0x8006400000` before the Linux handoff (see the recorded
+  `Domain0 Next Arg1` in `doc/Maxion/LinuxBootWalkthrough.md`). Tested source:
   `6ad246a1494807ee91e36ffcf60e4c30bb309d45`; use a dedicated source copy because
   the build applies patches to it.
 * `opensbi-etsoc1-progress-markers.patch` - optional bring-up aid: stores progress

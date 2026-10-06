@@ -5,13 +5,19 @@ BusyBox shell, both with `maxcpus=1` and with all four CPUs. Sv39, SBI timers/IP
 UART1 interrupts, per-CPU process affinity, and CPU3 offline/online work.
 This is a development bring-up, not a production port.
 
+For copy-paste commands and captured output at every stage, including complete
+one/four-CPU UART transcripts, see
+[`LinuxBootWalkthrough.md`](../../../doc/Maxion/LinuxBootWalkthrough.md).
+
 ## Exclusive memory ownership is mandatory
 
 The 1 GiB window `[0x8600000000, 0x8640000000)` is **inside** the host-managed
 allocator's range. Its high address does not reserve it. Stop SDK workloads and
 allocators before starting Linux, and do not perform OTA while it runs (OpenSBI
 also occupies the firmware-update scratch area). A real coexistence solution
-needs an explicit carveout from the MM/host-advertised memory range.
+needs an explicit carveout from the MM/host-advertised memory range. The pinned
+OpenSBI generic build also relocates the DTB to host-managed `0x8006400000`;
+reserving just the high Linux window would not cover all of this recipe's writes.
 
 `et-mxlinux --exclusive` acknowledges this requirement; it does not implement a
 lock or reservation. Check the other user's/conversation's idle guard before any
@@ -74,7 +80,10 @@ et-dev/bin/et-mxrun $ET_LOGS/mx-restore 10 \
 The launcher makes the DTB using cpp + dtc (including the exact initrd end),
 copies four files to soc5, starts console capture, checks the idle guard, then
 uses `et-maxion boot` to STOP/evict, stage/read-back verify, and START.
-The boot stub passes the DTB in `a1`; `fw_jump` uses it and passes it on to Linux.
+The boot stub passes the source DTB in `a1`; `fw_jump` uses it, relocates it, and
+passes the relocated tree to Linux. The pinned generic platform defaults to
+`FW_JUMP_FDT_OFFSET=0x2200000`, giving `0x8006400000` relative to the firmware base.
+The captured `Domain0 Next Arg1` confirms that address.
 Inspect the captured boot log: success from the DM command means START completed,
 not that the kernel reached userspace.
 
@@ -83,7 +92,8 @@ not that the kernel reached userspace.
 | OpenSBI `fw_jump.bin` / entry | `0x8004200000` (SP scratch, outside Linux RAM) |
 | Linux RAM, 1 GiB | `0x8600000000` |
 | Raw, uncompressed Linux `Image` / entry | `0x8600200000` (2 MiB aligned) |
-| DTB, with room for OpenSBI fixups | `0x860f000000` |
+| Host-staged source DTB | `0x860f000000` |
+| OpenSBI-relocated DTB handed to Linux | `0x8006400000` |
 | Uncompressed `initramfs.cpio` | `0x8610000000` |
 
 OpenSBI adds its actual PMP-protected firmware reservations to the DT. Linux's

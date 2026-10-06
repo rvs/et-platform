@@ -38,6 +38,14 @@
 		/* earlycon=sbi keeps Linux from reprogramming the UART divisor
 		   with an integer value (see uart1 node below). */
 		bootargs = "console=ttyS0,115200n8 earlycon=sbi";
+		/* Only hart 0 may be OpenSBI's cold-boot hart: the boot stub wakes
+		   the secondaries through CLINT msip while hart 0 is still printing
+		   its banner, and without this a secondary wins the relocation
+		   lottery and both write to UART1 at the same time. */
+		opensbi-config {
+			compatible = "opensbi,config";
+			cold-boot-harts = <&cpu0>;
+		};
 	};
 
 	aliases {
@@ -148,6 +156,13 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			riscv,ndev = <41>;
+			/* The PU PLIC is shared with the Service Processor (contexts 0/1)
+			   and the Master Minion (10/11, PCIe message source 33, ...).
+			   OpenSBI (with the ET patch) must not zero all source priorities
+			   at cold init, or a Maxion reboot kills the Master Minion's
+			   interrupts; Linux only touches the priorities of the sources it
+			   uses (keep them Maxion-only). */
+			esperanto,keep-priorities;
 			/* context 0/1 belong to the Service Processor PLIC cascade:
 			   0xffffffff entries are skipped by OpenSBI and Linux but keep
 			   the context numbering intact. */

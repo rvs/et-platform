@@ -20,7 +20,8 @@
 // reserved-memory node for it, which Linux ignores harmlessly.
 // Layout used by et-mxlinux inside the region:
 //   +0x00200000  Image (2 MiB aligned, = OpenSBI FW_JUMP_ADDR 0x86_0020_0000)
-//   +0x0f000000  this DTB (OpenSBI grows it in place: keep slack after it)
+//   +0x0f000000  source DTB (the pinned generic fw_jump copies it to
+//                FW_TEXT_START + 0x2200000 = 0x80_0640_0000 before Linux)
 //   +0x10000000  initramfs
 /dts-v1/;
 #include "../opensbi/etsoc1-maxion.dtsi"

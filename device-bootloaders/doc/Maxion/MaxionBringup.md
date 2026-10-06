@@ -12,6 +12,9 @@ the progression. Phases A-D are bring-up milestones, not production validation.
 
 ## 0. Results (phases A-D done on the card, 2026-10-05/06)
 
+For the complete Phase D build/boot procedure with captured console output, see
+[`LinuxBootWalkthrough.md`](LinuxBootWalkthrough.md).
+
 ### 0.1 Phase B reference boot
 `~/work/mx-out/flash-maxion-opensbi.bin` (original Phase B image): SP BL2 *linux* variant from
 this tree + local patches 0001/0003, minions 0.25.1, plus a `MAXION_BL1` flash region
@@ -95,6 +98,8 @@ et-dev/bin/et-mxsh -t 3 'uname -a' 'cat /proc/interrupts'
 
 Layout: firmware `0x8004200000`, Image `0x8600200000`, DTB `0x860f000000`,
 initramfs `0x8610000000`; Linux RAM is `[0x8600000000,0x8640000000)` (1 GiB).
+The DTB address above is the host-staged source. The pinned generic `fw_jump`
+relocates it to `0x8006400000`, as shown by `Domain0 Next Arg1` in the console.
 **Correction to the earlier plan:** this high range is inside the host-managed
 allocator. It only avoids small allocations; it is not a carveout. No SDK workload
 or OTA may run concurrently. Restore the hello payload after testing, or implement

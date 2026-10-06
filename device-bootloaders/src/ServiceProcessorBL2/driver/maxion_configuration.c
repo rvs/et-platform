@@ -44,6 +44,7 @@
 #include "bl2_flash_fs.h"
 #include "bl2_firmware_loader.h"
 #include "etsoc/isa/io.h"
+#include "etsoc/drivers/serial/serial.h"
 #include "bl2_main.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -413,6 +414,12 @@ int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags
         probe = entry;
     }
     Maxion_Set_Boot_Params(entry, dtb, entry ? hartmask : 0, flags & 0xFFu, probe);
+
+    /* The Maxion console (PU UART1) lives in the PU and is not reset with the cores: whatever
+       the previous run left in it stays (Linux' 8250 driver reprograms the divisor when the
+       port is opened, e.g. 9600 baud -> the stub and OpenSBI output of the next run arrives as
+       NULs).  Back to 115200 8N1, FIFOs reset, interrupts off. */
+    SERIAL_init(PU_UART1);
 
     mtime_before = Maxion_Read_Mtime();
     Maxion_Reset_Warm_Core_Release();

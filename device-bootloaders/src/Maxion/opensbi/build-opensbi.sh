@@ -16,6 +16,8 @@
 #   +0x100000       FDT copied here by fw_payload
 #   FW_JUMP_ADDR    0x86_0020_0000  Linux Image, staged separately
 # fw_jump has no embedded FDT; the host supplies it via the boot stub's a1.
+# The pinned generic platform's FW_JUMP_FDT_OFFSET=0x2200000 relocates that
+# FDT to 0x8006400000 before Linux (also host-managed RAM; exclusive use only).
 set -euo pipefail
 OPENSBI=${1:-${OPENSBI_SRC:-/tmp/opensbi}}
 OUT=${2:-$(pwd)/out}
@@ -65,7 +67,7 @@ cp "$OUT/opensbi/platform/generic/firmware/fw_payload.bin" "$OUT/"
 cp "$OUT/opensbi/platform/generic/firmware/fw_payload.elf" "$OUT/"
 
 # 4. OpenSBI fw_jump for Linux: no embedded FDT (the boot stub passes the DTB the host
-#    staged in a1, OpenSBI configures itself from it and hands it on), jumps to the kernel
+#    staged in a1, OpenSBI configures itself from it and relocates it), jumps to the kernel
 #    at FW_JUMP_ADDR (= memory node base + 2 MiB in ../linux/etsoc1-maxion-linux.dts).
 make -C "$OPENSBI" O="$OUT/opensbi-jump" PLATFORM=generic CROSS_COMPILE="$CROSS" \
     PLATFORM_RISCV_XLEN=64 PLATFORM_RISCV_ISA=rv64imac_zicsr_zifencei PLATFORM_RISCV_ABI=lp64 \

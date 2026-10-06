@@ -10,6 +10,13 @@ host allocator: exclusive card access is mandatory.**
 Sections 1-5 retain the hardware study; section 0 records the results and section 6
 the progression. Phases A-D are bring-up milestones, not production validation.
 
+**Clock audit correction (October 6):** the misleading `MAXION_PLL_MHZ_1500`
+macro selects mode 3, which is **1 GHz** in the actual PLL table and saved firmware.
+The recorded DT timebase also came from a mis-scaled SP scheduler interval;
+Linux timing appears approximately 2.5x fast. See
+[`ClockValidation.md`](ClockValidation.md) before benchmarking. Historical console
+captures below remain unchanged and are not calibrated wall-time measurements.
+
 ## 0. Results (phases A-D done on the card, 2026-10-05/06)
 
 For the complete Phase D build/boot procedure with captured console output, see
@@ -144,7 +151,7 @@ host-staged `fw_payload.bin` for recovery, not that flash-reload path.
 | CPU ids | misa 0x800000000014112d = **rv64imafdc + S + U**, mvendorid 0x5e5, marchid 0x8000000000000002, mimpid 1 |
 | privileged spec | 1.11 (`mcounteren`, `mcountinhibit` exist; `menvcfg`, `mstateen*`, `stimecmp`, `mtopi`, `scountovf`, `mcyclecfg`, `mseccfg` trap as illegal) |
 | PMP | 8 entries, 4-byte granularity, 38 address bits; 29 HPM counters; 1 debug trigger (`tselect` ok) |
-| CLINT mtime | ~3.730 MHz measured against the RTOS tick = **uncore clock 933.33 MHz / 250 = 3 733 333 Hz** (DT `timebase-frequency`); it scales with the uncore PLL |
+| CLINT mtime | Historical DT value 3,733,333 came from an incorrectly scaled RTOS interval. RTL divides uncore by 100: approximately 9.33 MHz is expected at the 933 MHz uncore target; see `ClockValidation.md` before interpreting elapsed time. |
 | DRAM | the Maxion reads what the SP wrote through the 0xC0 alias (probe = OpenSBI header); `amoadd.w` and `lr.w/sc.w` on cached DRAM work |
 | **debug mode** | **the cores leave reset in debug mode.** `dcsr`/`dpc` are writable, interrupts are masked and every exception (`ecall`, illegal instruction, unimplemented CSR) hangs the core: debug-mode exceptions go to the debug ROM at 0x0 whose module the SP keeps in reset (`rm_max_warm.debug_rstn = 0`). `dcsr.prv = M; dpc = continuation; dret` fixes it; the original cosim stub did exactly that ("start kernel and exit debug"). Found with the stub's CSR/trap self-test (`MAXION_BOOT_FLAG_CSR_TEST`) after OpenSBI hung in `hart_detect_features()` at the first CSR that must trap (`menvcfg`). |
 | PU PLIC sharing | OpenSBI and Linux need keep-priorities patches to avoid rewriting SP/MM sources on Maxion restart. Address contexts 0..7 = S0,M0,...,S3,M3; MM = 32/33, SP = 64/65. |
@@ -227,10 +234,12 @@ ch. 2/3, `etsoc-hal/include/hwinc/{hal_device.h,sp_cru_reset.h,sp_cru.h,sp_misc.
   * `cm_max` (0x100): bit 0 `pll_sel` (0 = reference clock, 1 = PLLs), bit 4 clk_off,
     stable/loss status bits. Out of reset the Maxion runs from the 100 MHz
     reference clock, so PLL programming is optional for bring-up.
-  * PLLMX0 = core PLL (mode 3 = 1.5 GHz), PLLMX1 = uncore PLL (mode 28 = 933 MHz),
+  * PLLMX0 = core PLL (**mode 3 = 1 GHz**, despite the `MAXION_PLL_MHZ_1500`
+    macro name; mode 2 is 1.5 GHz), PLLMX1 = uncore PLL (mode 28 = 933 MHz),
     programmed through the same HPDPLL code as the SP PLLs. Errata 3.26: the PLL
-    registers are only accessible while the uncore runs <= 200 MHz (the code
-    always switches to bypass first). Errata 7.1: APB hold-time violations on
+    registers are only accessible while the uncore runs <= 200 MHz (the main
+    programming path switches to bypass first; this is not proof that every
+    later status/cleanup access is safe). Errata 7.1: APB hold-time violations on
     these two PLLs -> the existing retry/verify logic in `configure_pll()`.
   * `MAX_RESET_BOOT_VECTOR_LO/HI` (0x5202_9028/2C): 40-bit reset vector,
     documented reset value 0, **never written by any BL2 so far - and the cores
@@ -338,7 +347,9 @@ Conclusions that de-risk the plan:
    prevent reaching the mailbox store).
 3. Maxion stores to the PU mailbox region work (NoC path Maxion -> PU).
 4. No "Error programming Maxion ... PLL" was logged (ERROR level is visible at
-   the default WARNING log level) -> the PLLs locked at 933/1500 MHz.
+   the default WARNING log level). That is indirect evidence only, not a live
+   lock/frequency readback. The actual selected table modes target 933 MHz
+   uncore / **1000 MHz core**, not 1500 MHz; see `ClockValidation.md`.
 5. The rest of the SP boot (minion firmware, PCIe, MM heartbeat) was unaffected
    by a running (parked) Maxion.
 6. Signatures are ignored on this card ("BL2 CRT/SIG/HASH IGN"), so an
@@ -377,7 +388,8 @@ chapter is 3; the table of contents numbers it 2.)
   interrupts disabled.
 * 3.6 debug single step needs "serialize all" defeature mode (only for a
   debugger via the DMI).
-* 3.26/7.1 PLL register access constraints (already handled by the SP code).
+* 3.26/7.1 PLL register access constraints (the SP code contains workarounds;
+  do not infer a verified live frequency or safe arbitrary register access).
 * 3.24/3.32 mtval/stval sign extension at bit 48 - cosmetic.
 * 3.1/3.4 undefined addresses in the Maxion space hang or misbehave - don't.
 

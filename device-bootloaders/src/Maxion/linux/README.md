@@ -5,6 +5,14 @@ BusyBox shell, both with `maxcpus=1` and with all four CPUs. Sv39, SBI timers/IP
 UART1 interrupts, per-CPU process affinity, and CPU3 offline/online work.
 This is a development bring-up, not a production port.
 
+**Clock audit correction:** the actual saved firmware selects a **1 GHz** core
+target despite the legacy `MAXION_PLL_MHZ_1500` name. The common DT's 3,733,333 Hz
+timebase was derived from incorrectly scaled SP scheduler ticks; saved evidence
+indicates Linux time runs approximately 2.5x fast. Do not trust timing/benchmark
+scores until this is corrected and checked against a host clock. See
+[`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md). The audit did not
+reboot or alter the user's live session.
+
 For copy-paste commands and captured output at every stage, including complete
 one/four-CPU UART transcripts, see
 [`LinuxBootWalkthrough.md`](../../../doc/Maxion/LinuxBootWalkthrough.md).

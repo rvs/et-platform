@@ -1,5 +1,13 @@
 # Step by step: Linux 6.12.112 to BusyBox on one or four ET-Maxions
 
+**Later clock audit:** these captures reproduce a successful boot, but their
+3,733,333 Hz DT timebase is not a valid wall-clock calibration. Saved timing and
+the RTL divider indicate an approximately 2.5x-fast Linux clock; about 9.33 MHz
+is expected instead. The saved firmware's core target is also **1 GHz**, not
+the 1.5 GHz suggested by a legacy macro name. See
+[`ClockValidation.md`](ClockValidation.md) before benchmarking. The audit did not
+change the live kernel, PLLs or DT property; the archived console lines are preserved.
+
 ## Scope and provenance
 
 This is the **tested ET-SoC-1 dev card recipe**, not a generic RISC-V installation.

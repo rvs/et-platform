@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hand-off to a next stage), `Maxion_Boot()` (parameter block, optional `MAXION_BL1` flash
   region load, status/mtime-rate report), `load_firmware(MAXION_BL1)` made usable, OpenSBI
   generic-platform DTS + build script + S-mode hello payload + bring-up patch
-  (`src/Maxion/opensbi/`); OpenSBI v1.9 boots on Maxion hart 0. Study and results in
+  (`src/Maxion/opensbi/`); OpenSBI v1.9 boots on all four Maxion harts. `DM_CMD_MAXION_CTL`
+  (`services/maxion_service.c`): the host stages an image through BAR0 and stops/starts the
+  cores (L2 = I/O-shire cache evicted by the SP in between). Study and results in
   `doc/Maxion/MaxionBringup.md`.
 ### Changed
 - [SW-21990] fix of retry logic in thermal power monitor to avoid infinite retries

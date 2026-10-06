@@ -23,6 +23,12 @@ CROSS=${CROSS_COMPILE:-riscv64-linux-gnu-}
 FW_TEXT_START=${FW_TEXT_START:-0x8004200000}
 mkdir -p "$OUT"
 
+# 0. required OpenSBI patch (shared PU PLIC: keep the source priorities), applied once
+if ! grep -q PLIC_FLAG_KEEP_PRIORITY "$OPENSBI/include/sbi_utils/irqchip/plic.h"; then
+    echo "applying opensbi-etsoc1-plic-keep-priorities.patch to $OPENSBI"
+    sed '1,4d' "$HERE/opensbi-etsoc1-plic-keep-priorities.patch" | git -C "$OPENSBI" apply || exit 1
+fi
+
 # 1. device tree
 dtc -I dts -O dtb -o "$OUT/etsoc1-maxion.dtb" "$HERE/etsoc1-maxion.dts"
 

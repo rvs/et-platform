@@ -1,7 +1,7 @@
 # OpenSBI bring-up aid for the ET-SoC-1 Maxion: progress markers + last probed CSR in the Maxion->SP mailbox
-# (0x300000F0 / 0x300000F4), _start_hang records mcause/mepc/mtval at +0xF8/+0x100/+0x108.
+# (0x300000F0 / 0x300000F4), _start_hang records mcause/mepc/mtval at +0xF8/+0x100/+0x108. Optional.
 # Against OpenSBI 6ad246a (v1.9+). Apply with: git -C <opensbi> apply opensbi-etsoc1-progress-markers.patch
-
+#
 diff --git a/firmware/fw_base.S b/firmware/fw_base.S
 index a76ddc1..9cf36a3 100644
 --- a/firmware/fw_base.S

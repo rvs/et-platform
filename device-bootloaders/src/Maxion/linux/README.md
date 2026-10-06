@@ -100,6 +100,29 @@ OpenSBI adds its actual PMP-protected firmware reservations to the DT. Linux's
 memory node contains only the high window, not the intervening address space.
 Do not relocate just the Image: `FW_JUMP_ADDR` and the launcher layout must agree.
 
+## Attach to an already-running BusyBox shell
+
+The USB UART is on **esperanto-flash**, not the PCIe host esperanto-soc5. After the
+boot capture has finished and released the ports, log into esperanto-flash and run:
+
+```sh
+picocom -b 115200 -f n -y n -d 8 -p 1 /dev/ttyUSB3
+```
+
+Press Enter to get the existing `~ #` prompt. This is 115200 baud, 8N1, with no
+flow control. Detach with **Ctrl-A, then Ctrl-X**; Linux keeps running. Do not use
+`exit` or Ctrl-D to detach from the PID-1 shell. The alternative relay is
+`/var/lib/shelley/work/et-dev/bin/et-mxsh -i` (detach with Ctrl-]).
+Use only one UART reader at a time, and retain exclusive card-memory ownership:
+no SDK workloads/allocations or OTA while Linux runs.
+
+An October 6, 2026 user handoff booted the clean-source image on all four CPUs,
+verified `uname -r` = `6.12.112-etsoc1-maxion`, `nproc` = `4` and online CPUs `0-3`,
+then closed every capture/verification reader. Root `fuser` found no owners of
+ttyUSB1/2/3. Linux was deliberately left running for the user, **not restored to
+hello**. Evidence: `/var/lib/shelley/work/logs/mxlinux-user-session.V8uDaC/`.
+This records that handoff, not a persistent lock or a guarantee of current state.
+
 ## What fixed the failures
 
 ### PLIC logical targets are not address-indexed contexts
@@ -180,7 +203,8 @@ returned DM success but OpenSBI trapped during early startup
 (`mcause=2`, `mepc=0x80042003f6`, log `mxlinux-restore/`). The cause is not established.
 Do not use this as the Linux recovery recipe: host-staging the complete
 `fw_payload.bin` succeeds. This does not change the previously verified cold flash
-boot. The card was left running the host-staged hello, not Linux or the failed reload.
+boot. Those validation runs ended with the host-staged hello, not Linux or the
+failed reload. The later interactive handoff above deliberately left Linux running.
 
 There is no low (<4 GiB) Linux RAM, so defconfig's SWIOTLB/GFP_DMA32 allocations
 warn and fail. No DMA device is exercised by this port. Peripheral DMA, persistent

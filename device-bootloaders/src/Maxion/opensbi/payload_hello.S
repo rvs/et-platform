@@ -5,6 +5,7 @@
 // prints a line through the SBI console (legacy extension 0x01, one ecall per
 // character, and the Debug Console extension if available) and parks.
 // Position independent, no stack, no memory other than the code itself.
+        .option nopic                   // la -> auipc/addi (PC-relative), not GOT loads
         .section .text
         .globl _start
 _start:

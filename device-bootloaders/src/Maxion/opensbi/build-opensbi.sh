@@ -27,8 +27,9 @@ mkdir -p "$OUT"
 dtc -I dts -O dtb -o "$OUT/etsoc1-maxion.dtb" "$HERE/etsoc1-maxion.dts"
 
 # 2. hello payload (S-mode, position independent)
-${CROSS}gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -nostartfiles -static \
-    -Wl,-Ttext=0 -o "$OUT/payload_hello.elf" "$HERE/payload_hello.S"
+${CROSS}gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -nostartfiles -static -fno-pie -no-pie \
+    -Wl,-Ttext=0 -Wl,--no-relax -o "$OUT/payload_hello.elf" "$HERE/payload_hello.S"
+${CROSS}objdump -d "$OUT/payload_hello.elf" | grep -q "GLOBAL_OFFSET" && { echo "payload uses the GOT -> would read link-time addresses at run time"; exit 1; }
 ${CROSS}objcopy -O binary "$OUT/payload_hello.elf" "$OUT/payload_hello.bin"
 
 # 3. OpenSBI fw_payload with embedded FDT and payload

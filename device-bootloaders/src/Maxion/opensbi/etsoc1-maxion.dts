@@ -13,11 +13,18 @@
 //                               FT4232H of the PCIe dev card (ttyUSB3)
 //   DRAM         0x80_0000_0000 (through L3) / 0xC0_0000_0000 (L1/L2 only)
 //
-// Things that MUST be confirmed on silicon before relying on them (the boot
-// stub + SP report them, see doc/MaxionBringup.md):
-//   * timebase-frequency (CLINT mtime rate)      -> SP prints "mtime advanced"
-//   * riscv,isa / mmu-type                        -> SP prints misa
-//   * where OpenSBI is placed (memory@ / reg)     -> must match FW_TEXT_START
+// Confirmed on silicon 2026-10-05 (boot stub + SP report, see doc/Maxion/MaxionBringup.md):
+//   * mhartid 0..3, misa = 0x800000000014112d (rv64imafdc + S + U),
+//     mvendorid 0x5e5, marchid 0x8000000000000002, mimpid 0x1
+//   * CLINT mtime advances ~3.7297e6 ticks per RTOS second with the uncore PLL
+//     at 933.33 MHz -> 933.33 MHz / 250 = 3 733 333 Hz (0.1 % off, RTOS tick
+//     granularity). Scales with the uncore clock!
+//   * OpenSBI v1.9 booted with this file (2026-10-06): priv spec 1.11, 8 PMP
+//     entries (4 B granularity, 38 address bits), 29 HPM counters, 1 debug
+//     trigger, extensions reported: zihpm, sdtrig, f, d.
+//   * the cores reset into debug mode; the boot stub dret's out of it.
+// Still to confirm: mmu-type (sv39 is the safe minimum; Linux probes satp
+// itself).
 /dts-v1/;
 
 / {
@@ -40,9 +47,8 @@
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
-		/* PLACEHOLDER: 10 MHz is what the SP/PU RISC-V timers use (PRM 6.6.2);
-		   the Maxion CLINT may differ -- replace with the measured value. */
-		timebase-frequency = <10000000>;
+		/* measured: uncore clock (933.33 MHz PLL mode 28) / 250 */
+		timebase-frequency = <3733333>;
 
 		cpu0: cpu@0 {
 			device_type = "cpu";

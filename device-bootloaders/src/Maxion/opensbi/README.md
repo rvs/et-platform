@@ -8,7 +8,9 @@ Phase D Linux (one/four CPUs, Sv39, interrupt-driven UART1) is documented in
 
 * `etsoc1-maxion.dtsi` - common hardware for the hello and Linux DTs:
   4 Maxion harts (rv64imafdc, priv 1.11, Sv39 tested), CLINT @0x0200_0000
-  (`timebase-frequency` 3733333 = uncore 933.33 MHz / 250, measured), PU PLIC @0x1000_0000
+  (historical `timebase-frequency` 3733333 is miscalibrated; see
+  [`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md) before timing or
+  benchmarking; approximately 9.33 MHz is expected), PU PLIC @0x1000_0000
   (register contexts 0..7 = S0,M0,S1,M1,S2,M2,S3,M3), PU UART1 @0x1200_7000
   (`current-speed = <0>` keeps the SP's fractional divisor).
 * `etsoc1-maxion.dts` - hello DT: common hardware plus 2 MiB of DRAM at

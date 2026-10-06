@@ -29,6 +29,11 @@ void Maxion_SetVoltage(uint8_t voltage);
 /* Boot stub parameter block flags (bootrom.S P_FLAGS) */
 #define MAXION_BOOT_FLAG_QUIET 0x1u
 
+/*! \fn void Maxion_Wake_Harts(uint64_t hartmask)
+    \brief Ends the wfi of secondary harts parked in the boot stub (CLINT msip write).
+*/
+void Maxion_Wake_Harts(uint64_t hartmask);
+
 /*! \fn void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask,
                                    uint64_t flags, uint64_t probe)
     \brief Writes the boot stub parameter block into the Maxion boot RAM.

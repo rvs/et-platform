@@ -1,0 +1,87 @@
+# Linux for the ET-SoC-1 Maxion: CONFIG_ERRATA_ESPERANTO / CONFIG_ERRATA_ESPERANTO_TVAL -- erratum RTLMAX-617
+# (ET-SoC Errata 3.24/3.32): stval is not sign-extended from bit 47 for 48-bit fault addresses, so kernel
+# addresses look like user addresses (first symptom: the new-vmalloc-mapping retry in handle_exception
+# does not trigger and the first write to a vmalloc'ed kernel stack is a fatal Oops). Against 6.12.y.
+--- a/arch/riscv/Kconfig.errata
++++ b/arch/riscv/Kconfig.errata
+@@ -20,6 +20,33 @@
+ 	  non-standard handling on non-coherent operations on Andes cores.
+ 
+ 	  If you don't know what to do here, say "Y".
++
++config ERRATA_ESPERANTO
++	bool "Esperanto ET-Maxion errata"
++	depends on 64BIT && !XIP_KERNEL
++	help
++	  Workarounds for the ET-Maxion cores of the Esperanto ET-SoC-1
++	  (mvendorid 0x5e5, marchid 0x8000000000000002).
++
++	  Say "Y" only for a kernel dedicated to these cores. This is a
++	  bring-up workaround, not a runtime-selected vendor alternative.
++
++config ERRATA_ESPERANTO_TVAL
++	bool "Apply the stval sign-extension fix (RTLMAX-617)"
++	depends on ERRATA_ESPERANTO
++	default y
++	help
++	  stval (and mtval) are 49-bit registers on the ET-Maxion and are not
++	  always sign-extended when written with a fault address; a kernel
++	  address then arrives with bits 63:48 cleared and the page-fault
++	  path (including the new-vmalloc-mapping retry in handle_exception)
++	  takes it for a user address.  The core implements 48-bit virtual
++	  addresses, so the fix sign-extends stval from bit 47 at trap entry.
++	  Only use this option on these cores. It cannot distinguish a
++	  corrupted canonical address from an originally noncanonical
++	  address. It is not a complete isolation/security workaround.
++
++	  If unsure, say "N".
+ 
+ config ERRATA_SIFIVE
+ 	bool "SiFive errata"
+--- a/arch/riscv/kernel/entry.S
++++ b/arch/riscv/kernel/entry.S
+@@ -19,6 +19,20 @@
+ 
+ 	.section .irqentry.text, "ax"
+ 
++/*
++ * Esperanto ET-Maxion (ET-SoC-1) erratum RTLMAX-617: stval is a 49-bit register
++ * that is not always sign-extended from bit 47 when written with a fault address
++ * (a kernel address shows up as 0x0000ffc6_0006_0000).  The core implements
++ * 48-bit virtual addresses, so canonical addresses are recovered by
++ * sign-extending from bit 47.
++ */
++.macro fixup_tval reg
++#ifdef CONFIG_ERRATA_ESPERANTO_TVAL
++	slli	\reg, \reg, 16
++	srai	\reg, \reg, 16
++#endif
++.endm
++
+ .macro new_vmalloc_check
+ 	REG_S 	a0, TASK_TI_A0(tp)
+ 	csrr 	a0, CSR_CAUSE
+@@ -37,6 +51,7 @@
+ .Lnew_vmalloc_kernel_address:
+ 	/* Is it a kernel address? */
+ 	csrr 	a0, CSR_TVAL
++	fixup_tval a0
+ 	bge 	a0, zero, .Lnew_vmalloc_restore_context_a1
+ 
+ 	/* Check if a new vmalloc mapping appeared that could explain the trap */
+@@ -154,6 +169,7 @@
+ 	csrrc s1, CSR_STATUS, t0
+ 	csrr s2, CSR_EPC
+ 	csrr s3, CSR_TVAL
++	fixup_tval s3
+ 	csrr s4, CSR_CAUSE
+ 	csrr s5, CSR_SCRATCH
+ 	REG_S s0, PT_SP(sp)
+@@ -310,6 +326,7 @@
+ 	csrr s1, CSR_STATUS
+ 	csrr s2, CSR_EPC
+ 	csrr s3, CSR_TVAL
++	fixup_tval s3
+ 	csrr s4, CSR_CAUSE
+ 	csrr s5, CSR_SCRATCH
+ 	REG_S s0, PT_SP(sp)

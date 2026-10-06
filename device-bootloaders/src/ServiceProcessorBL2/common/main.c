@@ -389,8 +389,9 @@ static void taskMain(void *pvParameters)
 
     // Boot stub into the Maxion boot RAM, optional MAXION_BL1 next stage (e.g. OpenSBI)
     // from flash, release the cores and report (see maxion_configuration.c / bootrom.S).
-    // Only hart 0 is allowed into the next stage for now.
-    Maxion_Boot(0x1 /* hartmask */, 0 /* flags */);
+    // All four harts go into the next stage (OpenSBI parks the secondaries in its HSM).
+    // The host can re-run this at any time with DM_CMD_MAXION_CTL (services/maxion_service.c).
+    Maxion_Boot(0xF /* hartmask */, 0 /* flags */);
 
 #endif
 

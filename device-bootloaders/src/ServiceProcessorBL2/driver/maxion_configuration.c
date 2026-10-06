@@ -50,9 +50,11 @@
 
 #include "delays.h"
 #include <string.h>
+#include <stddef.h>
 
 #include "maxion_configuration.h"
 #include "maxion_bootrom.h"
+#include "bl2_cache_control.h" /* SC_BANK_NUM */
 
 /*! \def SC_BANK_BROADCAST
     \brief Shire cache bank broadcast ID
@@ -281,7 +283,7 @@ void Maxion_Check_If_Booted(void)
 #define MAXION_MB_CSRTEST    0x120u /* 13 x {u64 status, u64 value|mcause}, see bootrom.S step 5b */
 #define MAXION_MB_MTVEC      0x0C0u
 #define MAXION_MB_TRAP_SEEN  0x0C8u
-#define MAXION_MB_DRET       0x0D0u /* 0xD1 before, 0xD2 after the stub's dret */
+#define MAXION_MB_DRET       0x0D0u /* u32[4] per hart: 0xD1 before, 0xD2 after the stub's dret */
 #define MAXION_MB_CSRTEST_N  14u
 #define MAXION_MB_STATUS_SIZE 0x200u
 
@@ -333,6 +335,117 @@ void Maxion_Clear_Boot_Status(void)
 uint64_t Maxion_Read_Mtime(void)
 {
     return ioread64(MAXION_MTIME_ADDR);
+}
+
+/* Shire-cache index-op state machine (SC_IDX_COP_SM_CTL), same encoding the Master
+   Minion uses on its own shire (device-minion-runtime .../shire_cache.h). */
+#define SC_COP_OPCODE_L2_EVICT 3u /* write back + invalidate every L2 index */
+#define SC_COP_STATE_IDLE      (1u << 2)
+#define SC_COP_WAIT_LOOPS      2000000u /* ~ >100 ms of ESR polling, far above the few ms an evict needs */
+
+static int maxion_sc_wait_idle(volatile uint64_t *ctl)
+{
+    for (uint32_t i = 0; i < SC_COP_WAIT_LOOPS; i++)
+    {
+        if (((*ctl >> 24) & 0xFFu) == SC_COP_STATE_IDLE)
+        {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int Maxion_Shire_Cache_Evict(void)
+{
+    /* The I/O-shire cache is the Maxions' L2 (Maxion_Shire_Cache_Partition()). Write back and
+       invalidate all of it, bank by bank, so that a re-booted core never fetches lines of a
+       previous run and no dirty line of a previous run is written back over an image the host
+       stages afterwards. Only called with the cores held in reset. */
+    int status = 0;
+
+    for (uint8_t bank = 0; bank < SC_BANK_NUM; bank++)
+    {
+        volatile uint64_t *ctl =
+            esr_address_new(PP_MACHINE, SHIRE_ID_IOSHIRE, REGION_OTHER, ESR_OTHER_SUBREGION_CACHE,
+                            ETSOC_SHIRE_CACHE_ESR_SC_IDX_COP_SM_CTL_ADDRESS, bank);
+
+        if (0 != maxion_sc_wait_idle(ctl))
+        {
+            Log_Write(LOG_LEVEL_ERROR, "MAXION: I/O-shire cache bank %u not idle (0x%lx)\r\n", bank, *ctl);
+            status = -1;
+            continue;
+        }
+        *ctl = ETSOC_SHIRE_CACHE_ESR_SC_IDX_COP_SM_CTL_GO_SET(1) |
+               ETSOC_SHIRE_CACHE_ESR_SC_IDX_COP_SM_CTL_OPCODE_SET(SC_COP_OPCODE_L2_EVICT);
+        if (0 != maxion_sc_wait_idle(ctl))
+        {
+            Log_Write(LOG_LEVEL_ERROR, "MAXION: I/O-shire cache bank %u evict timed out (0x%lx)\r\n", bank, *ctl);
+            status = -1;
+        }
+    }
+    return status;
+}
+
+void Maxion_Stop(void)
+{
+    /* Hold the four cores in warm reset (uncore, PLLs, clocks and the debug module keep their
+       state) and clean their L2.  Idempotent. */
+    Maxion_Reset_Warm_Core_Assert();
+    (void)Maxion_Shire_Cache_Evict();
+}
+
+int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags, uint64_t probe,
+                 uint32_t settle_ms)
+{
+    uint64_t mtime_before;
+
+    Maxion_Stop();
+    Maxion_Initialize_Boot_Code();
+    Maxion_Clear_Boot_Status();
+
+    if (entry == 0)
+    {
+        /* nothing staged by the host: (re)load whatever the MAXION_BL1 flash region holds */
+        (void)Maxion_Load_Next_Stage(&entry);
+    }
+    if (probe == 0)
+    {
+        probe = entry;
+    }
+    Maxion_Set_Boot_Params(entry, dtb, entry ? hartmask : 0, flags & 0xFFu, probe);
+
+    mtime_before = Maxion_Read_Mtime();
+    Maxion_Reset_Warm_Core_Release();
+    if (entry)
+    {
+        Maxion_Wake_Harts(hartmask & ~1ull);
+    }
+    if (settle_ms)
+    {
+        vTaskDelay(settle_ms);
+    }
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: (re)started, entry 0x%lx hartmask 0x%lx flags 0x%lx\r\n", entry,
+              hartmask, flags);
+    Maxion_Report_Boot_Status(mtime_before, settle_ms);
+    return entry ? 0 : -1;
+}
+
+void Maxion_Get_Status(struct maxion_status_t *st)
+{
+    const volatile uint64_t *p = (const volatile uint64_t *)(R_MX_ROM_BASEADDR + MAXION_BOOT_PARAM_OFFSET);
+    uint8_t *mb = (uint8_t *)st + offsetof(struct maxion_status_t, mailbox);
+
+    st->rm_max_warm = ioread32(R_SP_CRU_BASEADDR + RESET_MANAGER_RM_MAX_WARM_OFFSET);
+    st->rm_max_cold = ioread32(R_SP_CRU_BASEADDR + RESET_MANAGER_RM_MAX_COLD_OFFSET);
+    st->mtime = Maxion_Read_Mtime();
+    st->entry = (p[0] == MAXION_BOOT_PARAM_MAGIC) ? p[1] : 0;
+    st->hartmask = (p[0] == MAXION_BOOT_PARAM_MAGIC) ? p[3] : 0;
+    st->flags = (p[0] == MAXION_BOOT_PARAM_MAGIC) ? p[4] : 0;
+    for (uint32_t off = 0; off < sizeof(st->mailbox); off += 4) /* the mailbox SRAM: 32-bit accesses */
+    {
+        uint32_t v = ioread32(R_PU_MBOX_MX_SP_BASEADDR + off);
+        memcpy(mb + off, &v, sizeof(v));
+    }
 }
 
 int Maxion_Load_Next_Stage(uint64_t *entry)

@@ -16,15 +16,15 @@
 //   * installs a trap vector FIRST (erratum: mtvec resets to 0 == MMIO hole)
 //   * every hart records "alive" and its mhartid in the Maxion->SP mailbox
 //     (slot = mhartid & 3, so the stub also works if the ids are not 0..3)
+//     and LEAVES DEBUG MODE with dret (the cores reset into debug mode, where
+//     any exception hangs -- see step 2a)
 //   * the primary hart (mhartid & 3 == 0) records misa/mvendorid/marchid/
 //     mimpid/mtime in the mailbox,
 //     prints a banner on PU UART1 (0x12007000 == FT4232H channel "UART 3",
 //     115200 8N1, already programmed by SP BL2), writes the legacy
 //     0xDEADBEEF "I booted" marker, optionally reads one 64-bit word from
 //     a probe address (DRAM visibility test, plus amoadd/lr-sc checks),
-//     LEAVES DEBUG MODE with dret (the cores reset into debug mode, where any
-//     exception hangs -- see step 5a), optionally runs a CSR/trap self-test,
-//     and then
+//     optionally runs a CSR/trap self-test, and then
 //   * jumps to the next stage (OpenSBI, ...) with the usual RISC-V boot
 //     contract: a0 = mhartid, a1 = DTB address, a2 = parameter block.
 //     Harts whose bit in P_HARTMASK is clear (or when P_ENTRY == 0) park.
@@ -40,7 +40,7 @@
 //                    (secondaries sleep in wfi: write CLINT msip[i] to wake them)
 //   +0x20 flags      bit 0: quiet (no banner)
 //                    bit 1: run the CSR/trap self-test (results at mailbox +0x120)
-//                    bit 2: do NOT dret out of debug mode (diagnostics only, see 5a)
+//                    bit 2: do NOT dret out of debug mode (diagnostics only, see 2a)
 //   +0x28 probe      if != 0: the primary hart loads 8 bytes from here before jumping
 //
 // Mailbox R_PU_MBOX_MX_SP (0x0_3000_0000), written by the harts, u32/u64 LE:
@@ -85,7 +85,7 @@
         .equ MB_LRSC,           0x0B8   // [63:32] sc.w result, [31:0] lr.w value
         .equ MB_MTVEC,          0x0C0   // mtvec read back after writing &trap_entry
         .equ MB_TRAP_SEEN,      0x0C8   // 0x7 as soon as trap_entry is reached (any trap)
-        .equ MB_DRET,           0x0D0   // 0xD1 before dret, 0xD2 after it
+        .equ MB_DRET,           0x0D0   // u32[4] per hart slot: 0xD1 before dret, 0xD2 after it
         .equ MB_CSRTEST,        0x120   // 16 B per csr_test_table entry (see step 5b)
         // 0x0F0..0x0FF: free for the next stage (OpenSBI progress markers)
 
@@ -146,6 +146,36 @@ _start:
         li      t0, 1
         st64_32 t0, t2, MB_STAGE
 
+        // 2a. leave debug mode -- every hart.  The Maxion cores come out of
+        //     reset IN DEBUG MODE (confirmed on silicon 2026-10-05): dcsr/dpc are
+        //     writable, and every exception (ecall, illegal instruction, ...)
+        //     hangs the core because debug-mode exceptions vector to the debug
+        //     ROM at 0x0, which the SP keeps in reset.  The original cosim stub
+        //     did exactly this ("start kernel and exit debug"): dcsr.prv = M,
+        //     dpc = where to continue, dret.  After it, traps and OpenSBI work.
+        //     Per-hart markers at MB_DRET + 4 * slot: 0xD1 before, 0xD2 after.
+        //     Flag bit 2 of a valid parameter block skips it (diagnostics only).
+        ld      t0, P_MAGIC(s2)
+        li      t1, MX_PARAM_MAGIC
+        bne     t0, t1, 1f
+        ld      t0, P_FLAGS(s2)
+        andi    t0, t0, 4
+        bnez    t0, 2f
+1:
+        andi    t2, s0, 3
+        slli    t2, t2, 2
+        add     t2, t2, s1              // &MB_DRET[slot]
+        li      t0, 0xD1
+        sw      t0, MB_DRET(t2)
+        li      t0, 0x603               // prv = M (3), stoptime, stopcount (as in the cosim stub)
+        csrw    dcsr, t0
+        la      t0, 3f
+        csrw    dpc, t0
+        dret
+3:
+        li      t0, 0xD2                // we are past dret
+        sw      t0, MB_DRET(t2)
+2:
         andi    t0, s0, 3
         bnez    t0, secondary
 
@@ -254,28 +284,7 @@ banner_done:
         //     the instruction (mepc += 4) and returns.  Result layout (16 B):
         //     +0 status 1 = started, 2 = done (no trap), 3 = trapped; +8 value / mcause.
         //     A CSR that hangs the core leaves its entry at "started".
-        // 5a. leave debug mode.  The Maxion cores come out of reset IN DEBUG
-        //     MODE (confirmed on silicon 2026-10-05): dcsr/dpc are writable, and
-        //     every exception (ecall, illegal instruction, ...) hangs the core
-        //     because debug-mode exceptions vector to the debug ROM at 0x0, which
-        //     the SP keeps in reset.  The original cosim stub did exactly this
-        //     ("start kernel and exit debug"): dcsr.prv = M, dpc = where to
-        //     continue, dret.  After it, traps and OpenSBI work.
-        //     Markers around it in the mailbox.
-        ld      t0, P_FLAGS(s2)
-        andi    t0, t0, 4               // flag bit 2: do NOT dret
-        bnez    t0, 3f
-        li      t0, 0xD1
-        sw      t0, MB_DRET(s1)
-        li      t0, 0x603               // prv = M (3), stoptime, stopcount (as in the cosim stub)
-        csrw    dcsr, t0
-        la      t0, 4f
-        csrw    dpc, t0
-        dret
-4:
-        li      t0, 0xD2                // we are past dret
-        sw      t0, MB_DRET(s1)
-3:
+        // (5a, leaving debug mode, happens in step 2a for every hart)
         ld      t0, P_FLAGS(s2)
         andi    t0, t0, 2               // flag bit 1: run the CSR/trap self-test
         beqz    t0, csr_test_done

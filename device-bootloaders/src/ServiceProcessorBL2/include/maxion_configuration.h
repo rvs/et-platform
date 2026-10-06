@@ -54,6 +54,31 @@ uint64_t Maxion_Read_Mtime(void);
 int Maxion_Load_Next_Stage(uint64_t *entry);
 void Maxion_Report_Boot_Status(uint64_t mtime_before, uint32_t elapsed_ms);
 
+/*! \fn int Maxion_Shire_Cache_Evict(void)
+    \brief Write back + invalidate the I/O-shire cache (the Maxions' L2), all banks.
+    Call with the cores in reset.  Returns 0 or -1 (a bank did not go idle).
+*/
+int Maxion_Shire_Cache_Evict(void);
+
+/*! \fn void Maxion_Stop(void)
+    \brief Hold the cores in warm reset and clean their L2 (prerequisite for staging a new image).
+*/
+void Maxion_Stop(void);
+
+/*! \fn int Maxion_Start(...)
+    \brief Stop, install the boot stub + parameter block, release the cores, wake the harts in
+    hartmask, wait settle_ms and log the status.  entry == 0: (re)load the MAXION_BL1 flash region;
+    probe == 0: probe = entry.  Returns 0 when there was something to start.
+*/
+int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags, uint64_t probe,
+                 uint32_t settle_ms);
+
+struct maxion_status_t;
+/*! \fn void Maxion_Get_Status(struct maxion_status_t *st)
+    \brief Fill the DM_CMD_MAXION_CTL status block (reset registers, parameter block, mailbox image).
+*/
+void Maxion_Get_Status(struct maxion_status_t *st);
+
 /*! \fn void Maxion_Boot(uint64_t hartmask, uint64_t flags)
     \brief Complete Maxion boot sequence after Maxion_Init(): installs the boot stub,
     loads the optional MAXION_BL1 next stage from flash, releases the cores and

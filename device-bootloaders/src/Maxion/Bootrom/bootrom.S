@@ -34,6 +34,7 @@
 //   +0x08 entry      next-stage entry physical address, 0 = none
 //   +0x10 dtb        value passed in a1 (0 when the DTB is embedded)
 //   +0x18 hartmask   bit i set: hart with (mhartid & 3) == i may jump to entry
+//                    (secondaries sleep in wfi: write CLINT msip[i] to wake them)
 //   +0x20 flags      bit 0: quiet (no banner)
 //   +0x28 probe      if != 0: the primary hart loads 8 bytes from here before jumping
 //
@@ -80,6 +81,7 @@
         .equ UART_LSR,          0x14
         .equ UART_LSR_THRE,     0x20
 
+        .equ MX_CLINT,          0x02000000  // R_MX_CLINT: msip[4] @+0
         .equ MX_MTIME,          0x0200BFF8  // R_MX_CLINT + 0xBFF8
 
 // store the 64-bit value in \reg at \off(\base) as two 32-bit stores
@@ -221,12 +223,20 @@ banner_done:
         // secondary harts: poll the parameter block until released
         //------------------------------------------------------------------
 secondary:
+        // Sleep in wfi like the original stub did (proven on silicon). The SP
+        // (or the primary hart) wakes us through CLINT msip[hartid] after it
+        // has written the parameter block; mstatus.MIE stays 0 so the pending
+        // software interrupt only ends the wfi, it is never taken.
         li      t0, MX_PARAM_MAGIC
-        andi    t3, s0, 3               // our hartmask bit
+        andi    t3, s0, 3               // our hartmask bit / msip slot
+        li      t1, 1 << 3              // mie.MSIE
+        csrw    mie, t1
+        li      t4, MX_CLINT
+        slli    t5, t3, 2
+        add     t4, t4, t5              // &msip[hart]
 1:
-        li      t1, 20000               // small back-off, boot RAM is an SRAM
-2:      addi    t1, t1, -1
-        bnez    t1, 2b
+        wfi
+        sw      zero, 0(t4)             // clear msip (also harmless if wfi was a nop)
         ld      t2, P_MAGIC(s2)
         bne     t2, t0, 1b
         ld      t2, P_ENTRY(s2)
@@ -235,6 +245,7 @@ secondary:
         srl     t2, t2, t3
         andi    t2, t2, 1
         beqz    t2, 1b
+        csrw    mie, zero
 
 do_jump:
         li      t0, 3

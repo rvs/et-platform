@@ -301,6 +301,19 @@ void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask, uin
     p[0] = MAXION_BOOT_PARAM_MAGIC;
 }
 
+void Maxion_Wake_Harts(uint64_t hartmask)
+{
+    /* Secondary harts sleep in wfi inside the boot stub; a pending CLINT software
+       interrupt ends the wfi (they never take it, mstatus.MIE == 0). */
+    for (uint32_t hart = 0; hart < 4; hart++)
+    {
+        if (hartmask & (1u << hart))
+        {
+            iowrite32(R_MX_CLINT_BASEADDR + 4u * hart, 1);
+        }
+    }
+}
+
 void Maxion_Clear_Boot_Status(void)
 {
     for (uint32_t off = 0; off < MAXION_MB_STATUS_SIZE; off += 4)
@@ -405,8 +418,12 @@ void Maxion_Boot(uint64_t hartmask, uint64_t flags)
 
     mtime_before = Maxion_Read_Mtime();
 
-    /* let Maxion run, release core reset */
+    /* let Maxion run, release core reset; wake the secondaries that may proceed */
     Maxion_Reset_Warm_Core_Release();
+    if (entry)
+    {
+        Maxion_Wake_Harts(hartmask & ~1ull);
+    }
 
     vTaskDelay(settle_ms); /* give time for the stub to run while Maxion is out of reset */
 

@@ -28,6 +28,8 @@ void Maxion_SetVoltage(uint8_t voltage);
 
 /* Boot stub parameter block flags (bootrom.S P_FLAGS) */
 #define MAXION_BOOT_FLAG_QUIET 0x1u
+/* Maxion_Boot() only: program MAX_RESET_BOOT_VECTOR = R_MX_ROM before the release (SP side, not passed to the stub) */
+#define MAXION_BOOT_FLAG_SET_BOOT_VECTOR 0x100u
 
 /*! \fn void Maxion_Wake_Harts(uint64_t hartmask)
     \brief Ends the wfi of secondary harts parked in the boot stub (CLINT msip write).

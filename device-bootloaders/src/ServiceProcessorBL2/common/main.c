@@ -387,15 +387,10 @@ static void taskMain(void *pvParameters)
     // Initialize Maxion Uncore PLL to 933MHz, and Maxion Core PLL to 1500MHz
     Maxion_Init(MAXION_PLL_MHZ_933, MAXION_PLL_MHZ_1500);
 
-    //Fill Maxion BootRAM with current minimal boot-code
-    Maxion_Initialize_Boot_Code();
-
-    //Let Maxion run, release core reset
-    Maxion_Reset_Warm_Core_Release();
-
-    vTaskDelay(1000U); //give time for memory check to be written, while Maxion is out of reset
-
-    Maxion_Check_If_Booted();
+    // Boot stub into the Maxion boot RAM, optional MAXION_BL1 next stage (e.g. OpenSBI)
+    // from flash, release the cores and report (see maxion_configuration.c / bootrom.S).
+    // Only hart 0 is allowed into the next stage for now.
+    Maxion_Boot(0x1 /* hartmask */, 0 /* flags */);
 
 #endif
 

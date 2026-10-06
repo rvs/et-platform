@@ -10,6 +10,21 @@
     Maxion_Set_BootVector
     Maxion_Init
     Maxion_Fill_Bootram_With_Nops
+    Maxion_Initialize_Boot_Code
+    Maxion_Set_Boot_Params
+    Maxion_Clear_Boot_Status
+    Maxion_Read_Mtime
+    Maxion_Load_Next_Stage
+    Maxion_Report_Boot_Status
+    Maxion_Boot
+
+    Boot protocol (see src/Maxion/Bootrom/bootrom.S for the authoritative
+    description): the SP copies the boot stub into the 8 KiB Maxion boot RAM,
+    writes a parameter block at boot RAM + MAXION_BOOT_PARAM_OFFSET (next-stage
+    entry, DTB, hart mask, flags, probe address), clears the Maxion->SP mailbox
+    and releases the Maxion core resets.  The stub reports progress, CPU ids
+    and any trap into the mailbox, prints a banner on PU UART1 and jumps to the
+    next stage (e.g. OpenSBI) with a0 = hartid, a1 = DTB.
 */
 /***********************************************************************/
 #include "log.h"
@@ -27,8 +42,11 @@
 #include "thermal_pwr_mgmt.h"
 #include "bl_error_code.h"
 #include "bl2_flash_fs.h"
+#include "bl2_firmware_loader.h"
 #include "etsoc/isa/io.h"
 #include "bl2_main.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #include "delays.h"
 #include <string.h>
@@ -236,4 +254,162 @@ void Maxion_Check_If_Booted(void)
     {
         Log_Write(LOG_LEVEL_CRITICAL, "MAXION did not boot!\r\n");
     }
+}
+
+/* Parameter block consumed by the boot stub (bootrom.S), boot RAM + 0x1F80. */
+#define MAXION_BOOT_PARAM_OFFSET 0x1F80u
+#define MAXION_BOOT_PARAM_MAGIC  0x3150544F4F42584DULL /* "MXBOOTP1" */
+
+/* Mailbox (R_PU_MBOX_MX_SP) layout written by the boot stub. */
+#define MAXION_MB_MAGIC      0x000u
+#define MAXION_MB_STAGE      0x008u /* u64[4], slot = mhartid & 3 */
+#define MAXION_MB_HARTID     0x028u /* u64[4] raw mhartid per slot */
+#define MAXION_MB_TRAP_HART  0x048u
+#define MAXION_MB_TRAP_CAUSE 0x050u
+#define MAXION_MB_TRAP_EPC   0x058u
+#define MAXION_MB_TRAP_TVAL  0x060u
+#define MAXION_MB_TRAP_COUNT 0x068u
+#define MAXION_MB_PROBE      0x080u
+#define MAXION_MB_MISA       0x088u
+#define MAXION_MB_MVENDORID  0x090u
+#define MAXION_MB_MARCHID    0x098u
+#define MAXION_MB_MIMPID     0x0A0u
+#define MAXION_MB_MTIME      0x0A8u
+#define MAXION_MB_STATUS_SIZE 0x100u
+
+#define MAXION_MTIME_ADDR (R_MX_CLINT_BASEADDR + 0xBFF8u)
+
+static inline uint64_t mbox_read64(uint32_t offset)
+{
+    /* the mailbox SRAM is used with 32-bit accesses everywhere else */
+    uint64_t lo = ioread32(R_PU_MBOX_MX_SP_BASEADDR + offset);
+    uint64_t hi = ioread32(R_PU_MBOX_MX_SP_BASEADDR + offset + 4);
+    return lo | (hi << 32);
+}
+
+void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags,
+                            uint64_t probe)
+{
+    volatile uint64_t *p = (volatile uint64_t *)(R_MX_ROM_BASEADDR + MAXION_BOOT_PARAM_OFFSET);
+
+    p[0] = 0; /* invalidate while updating */
+    p[1] = entry;
+    p[2] = dtb;
+    p[3] = hartmask;
+    p[4] = flags;
+    p[5] = probe;
+    p[0] = MAXION_BOOT_PARAM_MAGIC;
+}
+
+void Maxion_Clear_Boot_Status(void)
+{
+    for (uint32_t off = 0; off < MAXION_MB_STATUS_SIZE; off += 4)
+    {
+        iowrite32(R_PU_MBOX_MX_SP_BASEADDR + off, 0);
+    }
+}
+
+uint64_t Maxion_Read_Mtime(void)
+{
+    return ioread64(MAXION_MTIME_ADDR);
+}
+
+int Maxion_Load_Next_Stage(uint64_t *entry)
+{
+    const SERVICE_PROCESSOR_BL2_DATA_t *bl2_data = get_service_processor_bl2_data();
+    const FLASH_FS_BL2_INFO_t *fs = &bl2_data->flash_fs_bl2_info;
+    uint32_t part = fs->active_partition;
+    uint32_t idx;
+
+    *entry = 0;
+
+    if (part > 1)
+    {
+        return -1;
+    }
+    idx = fs->partition_info[part].maxion_bl1_region_index;
+    if (idx >= ESPERANTO_MAX_REGIONS_COUNT ||
+        fs->partition_info[part].regions_table[idx].region_id != ESPERANTO_FLASH_REGION_ID_MAXION_BL1)
+    {
+        Log_Write(LOG_LEVEL_INFO, "MAXION: no MAXION_BL1 region in flash partition %u\r\n", part);
+        return -1;
+    }
+
+    if (0 != load_firmware(ESPERANTO_IMAGE_TYPE_MAXION_BL1))
+    {
+        Log_Write(LOG_LEVEL_ERROR, "MAXION: failed to load MAXION_BL1 image!\r\n");
+        return -1;
+    }
+
+    *entry = ((uint64_t)bl2_data->maxion_bl1_header.info.image_info_and_signaure.info.secret_info
+                  .exec_address_hi
+              << 32) |
+             bl2_data->maxion_bl1_header.info.image_info_and_signaure.info.secret_info
+                 .exec_address_lo;
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: MAXION_BL1 image loaded, entry 0x%lx\r\n", *entry);
+    return 0;
+}
+
+void Maxion_Report_Boot_Status(uint64_t mtime_before, uint32_t elapsed_ms)
+{
+    uint64_t mtime_after = Maxion_Read_Mtime();
+    uint64_t ticks = mtime_after - mtime_before;
+    uint64_t trap_count = mbox_read64(MAXION_MB_TRAP_COUNT);
+
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: hart stage [0..3] = %lu %lu %lu %lu (1=alive 2=banner 3=jumped)\r\n",
+              mbox_read64(MAXION_MB_STAGE), mbox_read64(MAXION_MB_STAGE + 8),
+              mbox_read64(MAXION_MB_STAGE + 16), mbox_read64(MAXION_MB_STAGE + 24));
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: mhartid [0..3] = 0x%lx 0x%lx 0x%lx 0x%lx\r\n",
+              mbox_read64(MAXION_MB_HARTID), mbox_read64(MAXION_MB_HARTID + 8),
+              mbox_read64(MAXION_MB_HARTID + 16), mbox_read64(MAXION_MB_HARTID + 24));
+    Log_Write(LOG_LEVEL_CRITICAL,
+              "MAXION: misa=0x%lx mvendorid=0x%lx marchid=0x%lx mimpid=0x%lx mtime@boot=0x%lx\r\n",
+              mbox_read64(MAXION_MB_MISA), mbox_read64(MAXION_MB_MVENDORID),
+              mbox_read64(MAXION_MB_MARCHID), mbox_read64(MAXION_MB_MIMPID),
+              mbox_read64(MAXION_MB_MTIME));
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: probe value=0x%lx\r\n", mbox_read64(MAXION_MB_PROBE));
+    if (trap_count != 0)
+    {
+        Log_Write(LOG_LEVEL_CRITICAL,
+                  "MAXION: TRAP(s)=%lu hart=%lu mcause=0x%lx mepc=0x%lx mtval=0x%lx\r\n", trap_count,
+                  mbox_read64(MAXION_MB_TRAP_HART), mbox_read64(MAXION_MB_TRAP_CAUSE),
+                  mbox_read64(MAXION_MB_TRAP_EPC), mbox_read64(MAXION_MB_TRAP_TVAL));
+    }
+    /* CLINT mtime rate, needed for the "timebase-frequency" DT property */
+    if (elapsed_ms != 0)
+    {
+        Log_Write(LOG_LEVEL_CRITICAL, "MAXION: mtime advanced by %lu ticks in %u ms (~%lu Hz)\r\n",
+                  ticks, elapsed_ms, (ticks * 1000u) / elapsed_ms);
+    }
+}
+
+void Maxion_Boot(uint64_t hartmask, uint64_t flags)
+{
+    uint64_t entry = 0;
+    uint64_t mtime_before;
+    const uint32_t settle_ms = 1000u;
+
+    /* make the reset vector explicit instead of relying on the (undocumented 0) reset value */
+    Maxion_Set_BootVector(R_MX_ROM_BASEADDR);
+
+    /* boot stub into the Maxion boot RAM, status area in the mailbox */
+    Maxion_Initialize_Boot_Code();
+    Maxion_Clear_Boot_Status();
+
+    /* optional next stage (OpenSBI, ...) from the MAXION_BL1 flash region */
+    (void)Maxion_Load_Next_Stage(&entry);
+
+    /* probe = entry: the stub reads the first 8 bytes of the next stage before jumping,
+       which tells us whether the Maxion sees what the SP wrote to DRAM. */
+    Maxion_Set_Boot_Params(entry, 0 /* dtb: embedded */, entry ? hartmask : 0, flags, entry);
+
+    mtime_before = Maxion_Read_Mtime();
+
+    /* let Maxion run, release core reset */
+    Maxion_Reset_Warm_Core_Release();
+
+    vTaskDelay(settle_ms); /* give time for the stub to run while Maxion is out of reset */
+
+    Maxion_Check_If_Booted();
+    Maxion_Report_Boot_Status(mtime_before, settle_ms);
 }

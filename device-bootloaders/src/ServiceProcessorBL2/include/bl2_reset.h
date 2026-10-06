@@ -69,6 +69,17 @@ void Maxion_Reset_PLL_Uncore_Release(void);
 */
 void Maxion_Reset_PLL_Core_Release(void);
 
+/*! \fn void Maxion_Reset_Debug_Release(void)
+    \brief Releases the Maxion debug module (rm_max_warm.debug_rstn) from reset.
+    Needed before the SP can use the memory-mapped DMI at R_MX_DBG_CTLR.
+*/
+void Maxion_Reset_Debug_Release(void);
+
+/*! \fn void Maxion_Reset_Debug_Assert(void)
+    \brief Asserts the Maxion debug module reset (rm_max_warm.debug_rstn).
+*/
+void Maxion_Reset_Debug_Assert(void);
+
 /*! \fn int release_memshire_from_reset(void)
     \brief This function releases minionshore from reset state
     \param None 

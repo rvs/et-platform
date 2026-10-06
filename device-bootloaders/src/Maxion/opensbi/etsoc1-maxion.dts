@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2025 Ainekko, Co.
+//
+// ET-SoC-1 Maxion neighbourhood as seen by firmware running on the Maxion
+// cores (OpenSBI generic platform / Linux).  Addresses come from
+// etsoc-hal/include/hwinc/hal_device.h and the ET-SoC-1 Programmer's
+// Reference Manual, chapter 15 (I/O region layout):
+//
+//   R_MX_CLINT   0x0_0200_0000  msip @+0, mtimecmp @+0x4000, mtime @+0xBFF8
+//   R_PU_PLIC    0x0_1000_0000  42 sources, targets: 0/1 = SP, 2+2n/3+2n =
+//                               Maxion n M-mode/S-mode, 10/11 = Minion
+//   R_PU_UART1   0x0_1200_7000  DW_apb_uart, 32-bit regs, "UART 3" on the
+//                               FT4232H of the PCIe dev card (ttyUSB3)
+//   DRAM         0x80_0000_0000 (through L3) / 0xC0_0000_0000 (L1/L2 only)
+//
+// Things that MUST be confirmed on silicon before relying on them (the boot
+// stub + SP report them, see doc/MaxionBringup.md):
+//   * timebase-frequency (CLINT mtime rate)      -> SP prints "mtime advanced"
+//   * riscv,isa / mmu-type                        -> SP prints misa
+//   * where OpenSBI is placed (memory@ / reg)     -> must match FW_TEXT_START
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "esperanto,et-soc-1";
+	model = "Esperanto ET-SoC-1 (Maxion)";
+
+	chosen {
+		stdout-path = "serial0";
+		/* earlycon=sbi keeps Linux from reprogramming the UART divisor
+		   with an integer value (see uart1 node below). */
+		bootargs = "console=ttyS0,115200n8 earlycon=sbi";
+	};
+
+	aliases {
+		serial0 = &uart1;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		/* PLACEHOLDER: 10 MHz is what the SP/PU RISC-V timers use (PRM 6.6.2);
+		   the Maxion CLINT may differ -- replace with the measured value. */
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "riscv";
+			riscv,isa = "rv64imafdc";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicsr", "zifencei";
+			mmu-type = "riscv,sv39";
+			cpu0_intc: interrupt-controller {
+				#address-cells = <0>;
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+		cpu1: cpu@1 {
+			device_type = "cpu";
+			reg = <1>;
+			status = "okay";
+			compatible = "riscv";
+			riscv,isa = "rv64imafdc";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicsr", "zifencei";
+			mmu-type = "riscv,sv39";
+			cpu1_intc: interrupt-controller {
+				#address-cells = <0>;
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+		cpu2: cpu@2 {
+			device_type = "cpu";
+			reg = <2>;
+			status = "okay";
+			compatible = "riscv";
+			riscv,isa = "rv64imafdc";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicsr", "zifencei";
+			mmu-type = "riscv,sv39";
+			cpu2_intc: interrupt-controller {
+				#address-cells = <0>;
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+		cpu3: cpu@3 {
+			device_type = "cpu";
+			reg = <3>;
+			status = "okay";
+			compatible = "riscv";
+			riscv,isa = "rv64imafdc";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "zicsr", "zifencei";
+			mmu-type = "riscv,sv39";
+			cpu3_intc: interrupt-controller {
+				#address-cells = <0>;
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
+
+	/* 2 MiB inside the SP "DM scratch" region (0x80_0400_1000 .. +4 MiB),
+	   i.e. BAR0 offset 0x1FF000 from the host, DRAM low OS sub-region.
+	   Nothing else in the ET software stack uses it outside of a firmware
+	   update.  Replace with e.g. <0x81 0x0 0x0 0x40000000> (host managed
+	   DRAM) when more memory is needed. */
+	memory@8004200000 {
+		device_type = "memory";
+		reg = <0x80 0x04200000 0x0 0x00200000>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint: clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>,
+					      <&cpu1_intc 3>, <&cpu1_intc 7>,
+					      <&cpu2_intc 3>, <&cpu2_intc 7>,
+					      <&cpu3_intc 3>, <&cpu3_intc 7>;
+		};
+
+		plic: interrupt-controller@10000000 {
+			compatible = "sifive,plic-1.0.0", "riscv,plic0";
+			reg = <0x0 0x10000000 0x0 0x2000000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			riscv,ndev = <41>;
+			/* context 0/1 belong to the Service Processor PLIC cascade:
+			   0xffffffff entries are skipped by OpenSBI and Linux but keep
+			   the context numbering intact. */
+			interrupts-extended = <&cpu0_intc 0xffffffff>, <&cpu0_intc 0xffffffff>,
+					      <&cpu0_intc 11>, <&cpu0_intc 9>,
+					      <&cpu1_intc 11>, <&cpu1_intc 9>,
+					      <&cpu2_intc 11>, <&cpu2_intc 9>,
+					      <&cpu3_intc 11>, <&cpu3_intc 9>;
+		};
+
+		uart1: serial@12007000 {
+			compatible = "snps,dw-apb-uart", "ns16550a";
+			reg = <0x0 0x12007000 0x0 0x1000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			/* UART sclk per et-common-libs serial.c (set_baud_divisor 115200 @ 25 MHz,
+			   DLL/DLH = 13, DLF = 9/16).  25e6/16/115200 = 13.56 cannot be hit with the
+			   integer divisor OpenSBI's uart8250 driver programs (14 -> -3.1 %), so
+			   current-speed = 0 makes OpenSBI keep the SP's divisor.  Linux's 8250_dw
+			   driver uses DLF and gets it right from clock-frequency. */
+			clock-frequency = <25000000>;
+			current-speed = <0>;
+			interrupt-parent = <&plic>;
+			interrupts = <15>;
+			status = "okay";
+		};
+	};
+};

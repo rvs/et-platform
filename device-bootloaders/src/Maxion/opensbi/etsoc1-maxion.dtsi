@@ -19,9 +19,12 @@
 // Confirmed on silicon 2026-10-05 (boot stub + SP report, see doc/Maxion/MaxionBringup.md):
 //   * mhartid 0..3, misa = 0x800000000014112d (rv64imafdc + S + U),
 //     mvendorid 0x5e5, marchid 0x8000000000000002, mimpid 0x1
-//   * CLINT mtime advances ~3.7297e6 ticks per RTOS second with the uncore PLL
-//     at 933.33 MHz -> 933.33 MHz / 250 = 3 733 333 Hz (0.1 % off, RTOS tick
-//     granularity). Scales with the uncore clock!
+//   * Historical report: ~3.7297e6 CLINT ticks per assumed RTOS second.
+//     CORRECTION: that scheduler interval is not a wall second. RTL divides
+//     uncore by 100 (~9.33 MHz at the 933 MHz target), not 250. The historical
+//     property below is retained pending a controlled, host-clock-validated
+//     correction; do not use this timing for benchmarks. See
+//     doc/Maxion/ClockValidation.md. This audit does not retune any PLL.
 //   * OpenSBI v1.9 booted with this file (2026-10-06): priv spec 1.11, 8 PMP
 //     entries (4 B granularity, 38 address bits), 29 HPM counters, 1 debug
 //     trigger, extensions reported: zihpm, sdtrig, f, d.
@@ -57,7 +60,7 @@
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
-		/* measured: uncore clock (933.33 MHz PLL mode 28) / 250 */
+		/* Historical, miscalibrated value; see ClockValidation.md. */
 		timebase-frequency = <3733333>;
 
 		cpu0: cpu@0 {

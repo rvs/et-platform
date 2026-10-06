@@ -402,8 +402,16 @@ void Maxion_Boot(uint64_t hartmask, uint64_t flags)
     uint64_t mtime_before;
     const uint32_t settle_ms = 1000u;
 
-    /* make the reset vector explicit instead of relying on the (undocumented 0) reset value */
-    Maxion_Set_BootVector(R_MX_ROM_BASEADDR);
+    /* The cores are known to start at R_MX_ROM (0x10000) although the documented reset value
+       of MAX_RESET_BOOT_VECTOR is 0 (the ROM may set it). Log what we find and only write it
+       when explicitly asked, so the default flow stays identical to the silicon-proven one. */
+    Log_Write(LOG_LEVEL_CRITICAL, "MAXION: MAX_RESET_BOOT_VECTOR = 0x%x_%08x\r\n",
+              ioread32(R_SP_MISC_BASEADDR + SPIO_MISC_ESR_MAX_RESET_BOOT_VECTOR_HI_OFFSET),
+              ioread32(R_SP_MISC_BASEADDR + SPIO_MISC_ESR_MAX_RESET_BOOT_VECTOR_LO_OFFSET));
+    if (flags & MAXION_BOOT_FLAG_SET_BOOT_VECTOR)
+    {
+        Maxion_Set_BootVector(R_MX_ROM_BASEADDR);
+    }
 
     /* boot stub into the Maxion boot RAM, status area in the mailbox */
     Maxion_Initialize_Boot_Code();
@@ -414,7 +422,7 @@ void Maxion_Boot(uint64_t hartmask, uint64_t flags)
 
     /* probe = entry: the stub reads the first 8 bytes of the next stage before jumping,
        which tells us whether the Maxion sees what the SP wrote to DRAM. */
-    Maxion_Set_Boot_Params(entry, 0 /* dtb: embedded */, entry ? hartmask : 0, flags, entry);
+    Maxion_Set_Boot_Params(entry, 0 /* dtb: embedded */, entry ? hartmask : 0, flags & 0xFFu, entry);
 
     mtime_before = Maxion_Read_Mtime();
 

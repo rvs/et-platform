@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Maxion bring-up prototype (linux variant): new boot stub (`src/Maxion/Bootrom/bootrom.S`,
+  banner on PU UART1, CPU ids/traps reported via the Maxion->SP mailbox, hand-off to a next
+  stage), `Maxion_Boot()` (explicit boot vector, parameter block, optional `MAXION_BL1` flash
+  region load, status/mtime-rate report), `load_firmware(MAXION_BL1)` made usable, OpenSBI
+  generic-platform DTS + build script + S-mode hello payload (`src/Maxion/opensbi/`),
+  study in `doc/Maxion/MaxionBringup.md`.
 ### Changed
 - [SW-21990] fix of retry logic in thermal power monitor to avoid infinite retries
 - [SW-22053] Move enabling of PMIC interrupts to the end of the SP boot sequence
@@ -16,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 ### Removed
 ### Fixed
+- `Maxion_Reset_Cold_Assert()` / `Maxion_Reset_Warm_Uncore_Assert()` cleared the wrong bit.
 ### Security
 
 ## [0.21.0] - 2024-09-25

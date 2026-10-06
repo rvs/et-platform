@@ -26,4 +26,30 @@ void Maxion_Initialize_Boot_Code(void);
 void Maxion_Check_If_Booted(void);
 void Maxion_SetVoltage(uint8_t voltage);
 
+/* Boot stub parameter block flags (bootrom.S P_FLAGS) */
+#define MAXION_BOOT_FLAG_QUIET 0x1u
+
+/*! \fn void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask,
+                                   uint64_t flags, uint64_t probe)
+    \brief Writes the boot stub parameter block into the Maxion boot RAM.
+    \param entry    next-stage entry physical address (0 = park after the banner)
+    \param dtb      value passed to the next stage in a1
+    \param hartmask bit i set: hart with (mhartid & 3) == i may jump to entry
+    \param flags    MAXION_BOOT_FLAG_*
+    \param probe    if != 0, hart 0 reads 8 bytes from this address and reports them
+*/
+void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags,
+                            uint64_t probe);
+void Maxion_Clear_Boot_Status(void);
+uint64_t Maxion_Read_Mtime(void);
+int Maxion_Load_Next_Stage(uint64_t *entry);
+void Maxion_Report_Boot_Status(uint64_t mtime_before, uint32_t elapsed_ms);
+
+/*! \fn void Maxion_Boot(uint64_t hartmask, uint64_t flags)
+    \brief Complete Maxion boot sequence after Maxion_Init(): installs the boot stub,
+    loads the optional MAXION_BL1 next stage from flash, releases the cores and
+    reports what happened (requires the RTOS scheduler to be running).
+*/
+void Maxion_Boot(uint64_t hartmask, uint64_t flags);
+
 #endif // __MAXION_CONFIGURATION_H__

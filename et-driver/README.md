@@ -147,3 +147,9 @@ exclusive/root ownership, whole-frame API, short/EFAULT retention, persistent
 reopen, bounded RX, TX-full bidirectional progress, cancellation/fault wakeups,
 and open-fd removal lifetime. Mock scheduling does not qualify real kernel
 scheduling, MMIO faults, PAT behavior or physical posted-write completion.
+
+For the October 10, 2026 single-card/single-core deployment, API, traffic,
+quiesce/recovery and isolated-IP results, see
+[hardware qualification](../device-bootloaders/doc/Maxion/MailboxPacketHardwareQualification.md).
+Those bounded observations do not establish all-card ordering/atomicity or
+authorize concurrent SDK allocation while Maxion Linux uses the same memory.

@@ -31,6 +31,18 @@ make OUT=/tmp/mxpacket-tests test sanitize
   caller-buffer copy + order before credit. Includes ACCEPT->UP/head publication
   crossing a state snapshot and generation changes mid-operation.
 
+`crc.c` independently compares core CRC routines with a bitwise oracle using
+literal ABI-v1 constants (no shared CRC table/helpers). It covers all 256 byte
+values with accumulator basis/complement bits and all 65536 low accumulator
+values with varied upper bits, plus 1000000 deterministic arbitrary-state cases.
+Buffer tests cover every length0..4096 plus65535..65537, zero/ones/random data,
+unaligned inputs and exact allocation ends under ASan. Every bit of records
+with payload lengths1,2,3,4,5,17,1500 is flipped to check header/payload/padding
+coverage, logical-zero CRC bytes and input immutability. The mailbox corruption
+suite additionally flips every bit of a52-byte record (including stored CRC and
+padding), both directions, at contiguous/wrapped starts, checking no caller
+buffer modification, credit release or sequence consumption.
+
 `concurrency.c` exchanges40000 frames between simultaneously running endpoints
 using a C11 atomic word backend. Its C atomics emulate word indivisibility in
 normal test memory only; neither core nor real backends use peer AMOs.
@@ -41,7 +53,7 @@ core CRC/serialization/ring helpers. Exhaustive arbitrary-cursor injection is a
 test-only change AFTER a real zero-index handshake; production attach does not
 accept nonzero initial indexes.
 
-ASan+UBSan cover the full exhaustive and threaded suites, not a reduced sample.
+ASan+UBSan cover the full CRC, exhaustive and threaded suites, not a reduced sample.
 Passing tests establish software invariants, NOT PCIe/NoC ordering or hardware
 atomicity. Real mapping, reset fencing, entropy and barrier/readback proof are
 still deployment gates.

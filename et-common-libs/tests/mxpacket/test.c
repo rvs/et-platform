@@ -308,9 +308,15 @@ static void test_model_pressure(void)
 static void expect_rx_fault(struct device *d, unsigned role)
 {
     uint8_t out[1500]; unsigned len = 99, tail = d->ctx[role].rx_tail;
+    unsigned i, tail_off = role ? 0xe8 : 0xa8;
+    uint32_t sequence = d->ctx[role].rx_sequence;
+    uint32_t shared_tail = model_get(d->page + tail_off);
     memset(out, 0x5a, sizeof(out));
     CHECK(mxp_recv(&d->ctx[role], out, sizeof(out), &len) == MXP_FAULTED);
     CHECK(len == 0 && out[0] == 0x5a && d->ctx[role].rx_tail == tail);
+    for (i = 0; i < sizeof(out); ++i) CHECK(out[i] == 0x5a);
+    CHECK(d->ctx[role].rx_sequence == sequence);
+    CHECK(model_get(d->page + tail_off) == shared_tail);
     CHECK(mxp_readiness(&d->ctx[role], 1) == (MXP_READY_ERROR | MXP_READY_HUP));
     CHECK(d->ctx[role].diag.faults == 1);
 }
@@ -318,17 +324,20 @@ static void test_corruption(void)
 {
     static struct device d;
     uint8_t payload[1500], record[1532];
-    unsigned role, i, len, head_off, base, start;
+    unsigned role, i, bit, len, head_off, base, start;
     payload_fill(payload, 1500, 45);
     for (role = 0; role < 2; ++role) {
         base = role ? 2304 : 512; head_off = role ? 0xe4 : 0xa4;
         for (start = 0; start <= 1788; start += 1788) {
-            for (i = 0; i < 32 + 17; ++i) {
-                join(&d, 0, 0); set_empty_cursor(&d, role, start, 0);
-                CHECK(mxp_send(&d.ctx[role], payload, 17) == MXP_OK);
-                d.page[base + (start + i) % 1792] ^= 1;
-                expect_rx_fault(&d, 1-role);
-            }
+            /* Every bit, including the stored CRC and all three pad bytes,
+             * in both directions with contiguous and wrapped headers. */
+            for (i = 0; i < model_size(17); ++i)
+                for (bit = 0; bit < 8; ++bit) {
+                    join(&d, 0, 0); set_empty_cursor(&d, role, start, 0);
+                    CHECK(mxp_send(&d.ctx[role], payload, 17) == MXP_OK);
+                    d.page[base + (start + i) % 1792] ^= (uint8_t)(1u << bit);
+                    expect_rx_fault(&d, 1-role);
+                }
         }
         join(&d, 0, 0); set_empty_cursor(&d, role, 1788, 0);
         model_put(d.page + head_off, 12); /*16-byte partial header across wrap*/

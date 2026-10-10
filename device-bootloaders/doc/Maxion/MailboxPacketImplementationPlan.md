@@ -4,6 +4,12 @@
 single-card/single-CPU packet/IP qualification are complete; see
 [hardware results](MailboxPacketHardwareQualification.md) and the subsequent
 [streaming bandwidth measurements](MailboxPacketBandwidth.md).
+The later [performance/integrity follow-up](MailboxPacketPerformance.md)
+also completed real-hardware comparisons, stress and safe handoff at
+13:52:56 PDT. It adds identical CRC32C table evaluation, one-record demand RX
+and opt-in adaptive TUN polling without changing the wire ABI or weakening
+validation, retention, ordering or shutdown guarantees. Larger storage,
+notifications and a native netdev remain separate work.
 This plan is not automatic authorization to deploy or access hardware.
 All implementation and documentation work in this repository belongs on
 **`maxion`**.

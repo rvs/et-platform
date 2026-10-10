@@ -220,7 +220,7 @@ failed reload. The later interactive handoff above deliberately left Linux runni
 
 There is no low (<4 GiB) Linux RAM, so defconfig's SWIOTLB/GFP_DMA32 allocations
 warn and fail. No DMA device is exercised by this port. Peripheral DMA, persistent
-storage, networking, Sv48, long-running stress, and safe concurrent SDK allocation
+storage, Sv48, long-running stress, and safe concurrent SDK allocation
 remain unvalidated. The kernel still includes some unused defconfig facilities.
 Known hardware errata remain; this boot result does not establish general-purpose
 OS isolation or production SMP reliability.
@@ -235,11 +235,12 @@ DTS also requires a trusted, current firmware initialization/identity handoff
 before even its first mailbox read; selecting that DTS alone is insufficient.
 See [PacketDriver.md](PacketDriver.md) for build inputs, the bootstrap contract,
 root-only packet API, raw time-counter diagnostic, and offline mock tests.
-The October 10 clock-validation run also repeated bidirectional packet tests
-after the corrected-timebase reboot (see
-[`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md)). That run does
-not remove the firmware/host readiness, physical ordering, parent-review and
-authorized-hardware-test gates for other deployments.
+The October 10 [hardware run](../../../doc/Maxion/MailboxPacketHardwareQualification.md)
+also qualified bidirectional packets and isolated IPv4 ping/UDP/TCP after the
+corrected-timebase reboot (see
+[`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md)).
+These bounded single-core results do not establish all ordering interleavings,
+SMP safety or concurrent SDK allocation, or remove deployment/recovery gates.
 `build-initramfs.sh` additionally accepts an explicit fourth `packet-tools-dir`
 argument (or `PACKET_TOOLS_DIR`) to validate/package only the static RISC-V
 `mxpctl`/`mxp-tun` executables. Without it the original archive/init recipe is

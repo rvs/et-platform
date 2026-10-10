@@ -1,9 +1,11 @@
-# Built-in Maxion packet endpoint — offline implementation
+# Built-in Maxion packet endpoint
 
-This is an opt-in development path, not a silicon-qualified link. No firmware,
-clock, PMP, UART, PLIC, DDR layout or launcher change is implied. Do not deploy
-until the parent has reviewed firmware discovery, bootstrap identity, mapping,
-exclusive memory ownership and the maintenance/hardware test plan.
+This is an opt-in development path. A single-core, single-card hardware run
+qualified raw packets, API retention/error gates and isolated IPv4 networking;
+see [the evidence and limits](../../../doc/Maxion/MailboxPacketHardwareQualification.md).
+This is not general silicon, SMP or SDK-coexistence certification. Deployment
+still requires reviewed firmware discovery, bootstrap identity, mapping,
+exclusive memory ownership and the maintenance/recovery plan.
 
 ## Reproducible build
 
@@ -69,8 +71,10 @@ creates an interface, assigns an address or starts a daemon. The kernel also
 has NET_NS enabled, but a namespace-capable userspace `ip` remains a separate
 requirement for the tools README's isolated-network recipe.
 
-The pinned BusyBox binary contains `ip`/`ping` applet names (offline inspection);
-their actual functionality and permissions on Maxion are **hardware-unvalidated**.
+The pinned BusyBox's `ip`/`ping`, `unshare -n` and `nsenter -F` were exercised
+on Maxion in the isolated hardware run. It does **not** supply `ip netns`,
+`ip tuntap` or UDP `nc`; the qualified alternative pins an anonymous namespace
+fd and lets `mxp-tun` create its nonpersistent TUN there.
 After separately approved raw transport/network qualification, an operator can
 check `/bin/busybox --list`, query `/bin/busybox ip link show`,
 `/bin/busybox ip addr show`, and `/bin/busybox ip route show`. Only after a
@@ -78,8 +82,10 @@ deliberate test-only TUN/address/link setup should an operator use, for example,
 `/bin/busybox ping -c 3 192.0.2.1` to the explicitly configured peer. Do not
 assume BusyBox implements `ip netns` or `ip tuntap`, add a default route/NAT,
 or use these examples as automatic startup or hardware authorization.
-Guest-reported ping RTTs/timeouts remain unqualified while the legacy DT
-timebase is miscalibrated; no clock correction is made by this packaging.
+The historical 3,733,333-Hz DT made guest time about 2.5x fast. The common DT
+now uses the host-validated 9,330,000-Hz value; validate other configurations
+against an independent clock before interpreting RTTs/timeouts. Packaging
+itself does not calibrate clocks.
 See `../packet/README.md` for manual `mxp-tun` usage and bounded operation.
 
 ## Bootstrap gating (parent/firmware contract, not a static-DT shortcut)
@@ -195,7 +201,9 @@ queued-packet delivery guarantee is provided. Closing an fd alone intentionally
 does not invoke this ioctl. Finish other userspace endpoint owners first; the
 manual `mxpctl quiesce --device PATH` command performs the ioctl and GET_INFO
 receipt on the **same** fd before closing it. The parent must quiesce both
-endpoints and separately meet ownership/DM STOP/OTA/reset-fencing requirements;
+endpoints and separately meet ownership/DM STOP/OTA/reset-fencing requirements.
+Retain the healthy host fd **before** guest quiesce, then issue host quiesce on
+that same retained fd: a new host open after peer shutdown can fail EPIPE;
 this operation neither stops Maxion cores nor unbinds host management.
 
 * Write accepts exactly one1..1500-byte packet. Zero is EINVAL, oversized is

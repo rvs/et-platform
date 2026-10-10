@@ -314,8 +314,10 @@ with a running Maxion Linux/packet session or every SDK workload.
 remained flashed, with its default-SKIP interlock unarmed. The new host module
 remained installed (SHA-256 `37b92aa76166442a153bfb33eefa1d0486d4ebc52c03efb63077e8834b522565`,
 srcversion `50F637FD29A6F11598ED520`), default-off, with management/operations
-available and no packet endpoint. The old firmware/module backup files remained
-in the operator's host-root backup area; neither was restored.
+available and no packet endpoint. The old module remained in the host-root
+maintenance backup area. The provenance-compatible production OTA5 image
+remained preserved locally as `production-base.bin` in the evidence run;
+neither firmware nor module was rolled back.
 
 The parent confirmed removal of fresh boot2 seed-bearing wrapper/DTB outputs
 from both host and local private areas and restoration of the original

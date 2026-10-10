@@ -44,3 +44,33 @@ test-sanitize: sanitize $(OUT)/mock-info.so $(OUT)/sanitize/test-quiesce
 initramfs-inputs: riscv64
 	printf '%s\t%s\t0755\n' '$(OUT)/riscv64/mxpctl' '/usr/bin/mxpctl' '$(OUT)/riscv64/mxp-tun' '/usr/bin/mxp-tun' > $(OUT)/initramfs-install.tsv
 	sha256sum $(OUT)/riscv64/mxpctl $(OUT)/riscv64/mxp-tun > $(OUT)/initramfs-inputs.sha256
+
+# Explicit opt-in only: never added to all, initramfs inputs or live execution.
+QUAL_PROGRAMS := mxp-api-check mxp-iptest
+QUAL_HEADERS := $(wildcard $(ROOT)/et-common-libs/include/transports/mxpacket/*.h)
+.PHONY: hardware-tools qualification-test qualification-test-sanitize
+hardware-tools: $(addprefix $(OUT)/qualification/x86_64-static/,$(QUAL_PROGRAMS)) $(addprefix $(OUT)/qualification/riscv64/,$(QUAL_PROGRAMS))
+$(OUT)/qualification/x86_64-static/%: qualification/%.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -static $< -o $@
+$(OUT)/qualification/riscv64/%: qualification/%.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(RISCV_CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -static $< -o $@
+$(OUT)/qualification/x86_64/%: qualification/%.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< -o $@
+$(OUT)/qualification/sanitize/%: qualification/%.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) -O1 -g $(WARN) -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie $< -o $@
+$(OUT)/qualification/x86_64/mock: qualification/offline-tests/mock.c qualification/mxp-api-check.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $< -o $@
+$(OUT)/qualification/sanitize/mock: qualification/offline-tests/mock.c qualification/mxp-api-check.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) -O1 -g $(WARN) -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie $< -o $@
+qualification-test: $(addprefix $(OUT)/qualification/x86_64/,$(QUAL_PROGRAMS)) $(OUT)/qualification/x86_64/mock
+	python3 -B qualification/offline-tests/run.py --mock $(OUT)/qualification/x86_64/mock --prod $(OUT)/qualification/x86_64/mxp-api-check
+	$(OUT)/qualification/x86_64/mxp-iptest --selftest
+qualification-test-sanitize: $(addprefix $(OUT)/qualification/sanitize/,$(QUAL_PROGRAMS)) $(OUT)/qualification/sanitize/mock
+	python3 -B qualification/offline-tests/run.py --mock $(OUT)/qualification/sanitize/mock --prod $(OUT)/qualification/sanitize/mxp-api-check
+	$(OUT)/qualification/sanitize/mxp-iptest --selftest

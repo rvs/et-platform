@@ -1,22 +1,49 @@
 # Mailbox packet implementation and qualification status
 
 Work is on **`maxion`**. This records implementation progress against
-[the plan](MailboxPacketImplementationPlan.md), not a claim of a working
-silicon network link.
+[the plan](MailboxPacketImplementationPlan.md). The October 10, 2026 operator
+run now provides **bounded, one-board, single-Linux-CPU packet and isolated IP
+qualification**, not production or all-card silicon certification. See
+[the hardware qualification report](MailboxPacketHardwareQualification.md)
+for compatibility, artifacts, raw evidence locators and limits.
 
-## Current boundary
+## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
-The user authorized implementation and real hardware testing. However, the
-ownership check found the user's `picocom` still attached to Maxion UART
-`/dev/ttyUSB3` (PID 913654). It was not disconnected. No console was opened,
-firmware flashed, module inserted/unloaded, card reset, mailbox accessed, or
-network interface activated by this implementation work.
+The earlier `picocom` ownership block is historical, not the current outcome.
+The sole hardware operator (parent) received authorization to terminate that
+attachment, reset to the production baseline, qualify the new driver on legacy
+firmware, deploy the BL2-only experimental image, and perform two fresh armed
+boots. This documentation update uses **public local evidence only**; it performs
+no SSH, UART, guard, reset, flash, endpoint or network operation and reads no
+private bootstrap environments or seed-bearing directories.
 
-The card guard returned IDLE. Independent host inspection and a compile-only
-build were performed over SSH; **IDLE did not override UART ownership**.
-All device tests remain gated on handoff, exclusive memory ownership and the
-reviewed recovery procedure. The historical Linux handoff does not establish
-what firmware or guest is currently running.
+Completed operator evidence includes unarmed boot/STOP recovery, cold iATU4
+independence and page initialization, fresh UP/UP sessions, all packet lengths
+1–1500 and bounded pressure in both directions on both boots, real API gates
+on both architectures, corrected-clock sleep validation, and isolated TUN
+ping/UDP/TCP with cleanup and unchanged host root networking. The final
+10,000 x 1500-byte echo soak passed with both exit 0 receipts and matching
+15,000,000-byte totals each way. Post-traffic management revision query passed
+while the guest kernel remained UP; boot2 then passed both local quiesces,
+host same-fd repeat/idempotence and DM STOP (status 0, cores stopped).
+
+The parent confirmed the qualification-phase handoff **as of October 10, 2026,
+10:13:20 PDT (`2026-10-10T10:13:20-07:00`)**: final unarmed reset/default-SKIP
+boot, host-up, successful STOP with all Maxion core bits stopped, packet driver
+default-off (`N`) and no endpoint, successful management boot-status query,
+actual PCIe SDK code-loading smoke (all three tests passed, exit 0), test
+namespaces/owners absent and all four UARTs free.
+
+**No firmware or old-module rollback was performed:** experimental BL2
+`e9495ec` remains installed with default-SKIP, and the new `37b92…` host module
+remains installed with its packet feature off; old artifact backups remain
+with the operator. The parent confirmed fresh boot2 private wrapper/DTB cleanup
+and restoration of the original pre-maintenance staging DTB with mode 0600.
+The first final capture invocation was rejected before ports/reset on invalid
+duration; the corrected capture-only duration was 180 seconds, not a hardware
+fault. This is a timestamped historical handoff, **not a claim about live state
+after that time**. Any later rearming/bandwidth session is separate; its results
+are not claimed here.
 
 ## Implemented components
 
@@ -59,10 +86,10 @@ estimate: generic attributes 72, VQ attributes 24 and eight 32-byte regions.
 The new total is **416 bytes**, still below the 512-byte metadata reservation.
 Compile-time checks and realistic host-parser fixtures enforce this.
 
-### What was observed on the actual PCIe host
+### Initial host inspection (before the physical run)
 
-Only host-kernel metadata was read; no BAR memory or device registers were
-probed:
+The initial inspection read only host-kernel metadata, without BAR/register
+probing. The later authorized physical results are recorded separately:
 
 - Host architecture: x86-64; kernel
   `5.15.140-release-94a7f6a-81353a4`.
@@ -79,7 +106,7 @@ The implementation derives its address from the assigned resource, never
 from the above observed physical base. Discovery, overlap and UC checks must
 be repeated by the driver on the actual deployment.
 
-### Capacity and recovery are still qualification gates
+### Capacity provenance and recovery limits
 
 New primary historical integration configurations and generated controller
 constants describe **six inbound / six outbound** regions, including 4-KiB
@@ -99,10 +126,12 @@ Local provenance, without copying proprietary contents:
   generated constants. The matching final
   `10072019_release/.../PE0_DWC_pcie_ctl_cc_constants.svh` remains unavailable.
 
-The baseline ROM configuration does not program/enable inbound0-3. Firmware
-must nevertheless check the actual cold state before qualification. Candidate
-independence is tested with translations disabled, **not by discovering
-aliasing after corrupting an active mapping**. No retained mapping is adopted.
+The baseline ROM configuration does not program/enable inbound 0–3. The
+October 10 armed boots passed the firmware cold-disabled independence check
+for candidate iATU4 and preserved mappings 0–3. This establishes that candidate
+on this board, **not six measured regions or a universal capacity result**.
+Candidate independence is tested with translations disabled, not by discovering
+aliasing after corrupting an active mapping. No retained mapping is adopted.
 
 The first unknown MMIO load could itself hang before SP management/watchdog
 startup. A bounded software polling loop cannot interrupt that load.
@@ -125,11 +154,14 @@ public initialization identity.
 This is an operator interlock, not authentication; firmware cannot prove nonce
 provenance or historical nonreuse. The operator must generate a fresh value for
 each attempt and never replay a saved request. Its waits are bounded in
-scheduler ticks, not independently calibrated wall time. The unarmed boot and
-reset-without-arming recovery route still require **real-board qualification
-before the first armed probe**. Software tests do not prove that recovery.
+scheduler ticks, not independently calibrated wall time. The operator qualified
+unarmed boot and management STOP before the first armed probe, then coordinated
+boot1 shutdown and a second cold boot. Those are real-board results, not mock
+evidence. Final post-soak reset without arming, host-up, STOP and handoff checks
+also passed in the timestamped qualification phase. Recovery remains an
+externally coordinated operation, not transparent session restart.
 
-## Validation performed
+## Offline validation and retained build evidence
 
 All bus access in the following tests is mocked. These establish software
 invariants, not PCIe/NoC visibility, timing, parity or atomicity on silicon.
@@ -161,10 +193,11 @@ from ACCEPT to UP and publish its first head between state and cursor reads.
 The core now includes cursor sampling in the state-stability check.
 
 A full host module also compiled **on esperanto-soc5 against its actual 5.15
-headers**, without installation or loading. GCC9.4 produced a compiler-version
+headers**, as an initial compile-only check. GCC9.4 produced a compiler-version
 warning because that kernel was built with GCC11.4. Matching vermagic and a
-successful build do not establish runtime compatibility; the saved baseline
-module remains loaded.
+successful build alone do not establish runtime compatibility. The later
+operator run loaded and tested the new module; the saved baseline is not
+asserted to be the currently loaded module.
 
 The final retained host module is `host-native/et-soc1.ko`, SHA-256
 `37b92aa76166442a153bfb33eefa1d0486d4ebc52c03efb63077e8834b522565`.
@@ -173,7 +206,9 @@ earlier pre-QUIESCE images. Its kernel Image SHA-256 is
 `ecdd0b1a256c7fa1ee77bbb1e1f7dcbca4fa04a9267fb8b45f0c9a84cdae12a2`,
 and packet initramfs SHA-256 is
 `6d47801b1d03ebb764243b2e1f665fa90ee18289babed39f1fece058cab9d47c`.
-All are candidates, not deployment evidence.
+These hashes/manifest are retained build evidence, not by themselves deployment
+or runtime attestation. Physical outcomes are supported by the separate run
+logs in the hardware report. Static unattested DTBs are never bootstrap inputs.
 
 ## Reproduction and evidence
 
@@ -208,26 +243,32 @@ Some reports are chronological; use each component's final manifest and source
 hashes rather than a superseded initial build. Private generated boot seeds/DTs
 must not be committed or printed into public logs.
 
-## Remaining execution sequence
+## Physical run completion and remaining qualification limits
 
-1. Obtain the UART handoff and recheck the guard, host connectivity, fd owners
-   and exclusive SDK/update-memory ownership. Do not infer current guest or
-   firmware state from the historical snapshot.
-2. Review the final firmware recovery/arming gate and image packaging. Never
-   flash the padded raw CMake `.bin` in place of a validated SP_BL2 image;
-   preserve PMIC, BL1, PCIe configuration and training data.
-3. Qualify the new host driver on legacy firmware before enabling the
-   firmware feature. Keep existing management/MSI behavior intact.
-4. Perform the separately bounded cold mapping and word-path qualification.
-   Capture actual controller/readback/management-health evidence; stop on
-   error, unsupported capacity, retained mappings or unexpected ownership.
-5. Generate the guest bootstrap from **fresh live host OFFER diagnostics**,
-   with a new private host-entropy seed; boot one Linux CPU. No static token,
-   cached JSON, guessed PAGE_READY, or weakened RNG gate.
-6. Run raw packet tests before IP. Then measure the guest timer against host
-   monotonic time, validate quiesce/restart, and only afterward run isolated
-   TUN ping/UDP/TCP and bounded performance/soak tests.
+The public evidence root is
+`/var/lib/shelley/work/mx-packet/hw-20261010.AkGbdi/`.
+The [hardware report](MailboxPacketHardwareQualification.md) distinguishes
+packaging checks, mock counts and actual receipts, including the production
+baseline and preserved flash regions. The production boot-counter fixes remain
+in experimental BL2 `e9495ec`; the measured 9,330,000-Hz DT timebase is now
+canonical at `57ba7a8`. This report does not edit or supersede the separately
+owned [clock report](ClockValidation.md) or packet-tool guidance.
 
-None of these steps has been marked complete by a mock or compile result.
-Four-core safety, line-rate throughput, transparent recovery and coexistence
-with ordinary SDK allocation remain outside the qualified scope.
+Final qualification-phase receipts include `boot2-soak-*`, both boot2 local
+fences/STOP, `final-unarmed-{host-up-stop,health}.log`,
+`final-sdk-code-loading.log`, `final-handoff.log` and
+`final-local-handoff.log`. All phases are supported by their own physical
+receipts, not inferred from an earlier boot or a mocked test. The SDK smoke ran
+after packet shutdown with Maxion stopped; it is **not simultaneous SDK/Linux
+coexistence**.
+
+Broader restart/failure-injection, independent word-pattern/adjacent-word
+diagnostics, full atomicity/ordering, all-card capacity, SMP, detailed bandwidth/
+CPU/latency qualification and SDK coexistence remain separate work. The plan's
+entire steps 6–10 are not closed by the bounded tests recorded here.
+
+The observed packet/IP development link is usable within the tested single-core,
+exclusive-memory envelope. It does not qualify four-core safety, line-rate
+throughput, transparent recovery, ordinary SDK allocation coexistence or
+production deployment. Fresh live-OFFER bootstrap, private independent entropy,
+one-use identities and coordinated maintenance remain mandatory.

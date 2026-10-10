@@ -7,6 +7,11 @@ performed for this proposal. No hardware was accessed and no production code
 or qualified artifact changed. The previous hardware handoff remains the last
 observed state, not a newly verified live state.
 
+Subsequent work implements candidate 1 as an
+[opt-in native-netdev prototype](MailboxPacketNativeNetdev.md), with offline
+tests/builds only. That does not qualify hardware performance or implement
+the other candidates below.
+
 ## Why another CRC or sleep change is not the main opportunity
 
 The qualified v1 transport has two 1792-byte SRAM rings, each admitting only

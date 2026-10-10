@@ -33,8 +33,11 @@ typedef unsigned int __poll_t;
 #define READ_ONCE(x) (*(volatile __typeof__(x) *)&(x))
 #define WARN_ON_ONCE(x) (x)
 #define mb() atomic_thread_fence(memory_order_seq_cst)
-#define IS_ERR(x) false
-#define PTR_ERR(x) (-EINVAL)
+#define ERR_PTR(error) ((void *)(intptr_t)(error))
+#define IS_ERR(x) ((uintptr_t)(x) >= (uintptr_t)-4095)
+#define PTR_ERR(x) ((int)(intptr_t)(x))
+#define module_param(name,type,mode)
+#define MODULE_PARM_DESC(name,desc)
 #define MODULE_DEVICE_TABLE(a,b)
 #define MODULE_LICENSE(a)
 #define MODULE_DESCRIPTION(a)
@@ -165,8 +168,16 @@ static inline unsigned long copy_to_user(void *dst,const void *src,size_t n) {
 static inline unsigned long copy_from_user(void *dst,const void *src,size_t n) { return copy_to_user(dst,src,n); }
 struct device { int unused; };
 struct miscdevice { int minor; const char *name; const struct file_operations *fops; unsigned int mode; struct device *parent; };
-static inline int misc_register(struct miscdevice *m) { (void)m; return 0; }
-static inline void misc_deregister(struct miscdevice *m) { (void)m; }
+static int mock_misc_error;
+static bool mock_misc_registered;
+static void (*mock_misc_register_probe)(void);
+static inline int misc_register(struct miscdevice *m) {
+    (void)m;
+    if(mock_misc_register_probe) mock_misc_register_probe();
+    if(mock_misc_error) return mock_misc_error;
+    mock_misc_registered=true; return 0;
+}
+static inline void misc_deregister(struct miscdevice *m) { (void)m; mock_misc_registered=false; }
 struct resource { uint64_t start,end; };
 struct platform_device { struct device dev; struct resource resource; void *data; };
 static inline struct resource *platform_get_resource(struct platform_device *p,unsigned int type,unsigned int index) { (void)type; (void)index; return &p->resource; }

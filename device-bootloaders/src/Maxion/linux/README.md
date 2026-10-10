@@ -247,3 +247,21 @@ argument (or `PACKET_TOOLS_DIR`) to validate/package only the static RISC-V
 unchanged; installing tools starts no daemon/interface. See PacketDriver.md for
 packaging tests, devtmpfs TUN availability, and the LIVE private bootstrap seed
 contract. No boot seed or activated DT is part of an ordinary build.
+
+### Optional native NIC
+
+Raw fd/TUN operation remains the default. The read-only built-in boot parameters
+`et_mx_packet.netdev=1` and optional `et_mx_packet.poll_us=250` select the shared
+native kernel packet path (poll range50..10000us). It registers a point-to-point
+raw-IP `mxp%d` interface, maximum MTU1500, using the unchanged core/ABI and the
+same trusted bootstrap/deferred-entropy gates. No addresses/routes/services are
+activated. The native helper is the sole pump; the raw delayed worker/FIFO and
+userspace packet I/O are disabled. The root-only exclusive misc fd remains for
+GET_INFO/QUIESCE; native raw read/write return EBUSY and poll is terminal-only.
+Link-down is nonterminal, unlike one-way QUIESCE/fault/remove; teardown joins and
+unregisters the helper before mappings/object release.
+
+See [PacketDriver.md](PacketDriver.md) for mode/lifetime details and offline
+frontend/overlay tests. Native behavior is not part of the earlier raw/TUN
+hardware qualification. This option grants no hardware/deployment authorization
+and does not relax bootstrap, seed secrecy, recovery or memory-ownership gates.

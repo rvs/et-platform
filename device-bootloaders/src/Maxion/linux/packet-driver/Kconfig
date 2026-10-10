@@ -6,3 +6,6 @@ config ET_MX_PACKET
 	  Built-in single-owner packet endpoint. The default Maxion device tree
 	  contains no packet node. An explicit firmware bootstrap handoff is
 	  mandatory before any PC-MX access. No DMA or interrupt support.
+	  Raw packet fd is the default. With CONFIG_NET, the read-only boot
+	  parameter et_mx_packet.netdev=1 selects a native point-to-point IP
+	  interface; the fd then provides privileged control only.

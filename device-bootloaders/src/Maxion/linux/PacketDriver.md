@@ -35,6 +35,67 @@ modules, bridge and Ethernet hardware drivers remain disabled. No TUN interface,
 address, route, bridge, userspace forwarder or initramfs service is activated.
 The original `init` is unchanged.
 
+## Optional native NIC / kernel packet path
+
+The default remains the existing raw fd plus optional userspace `mxp-tun`.
+For a separately approved native boot, select **`et_mx_packet.netdev=1`** in
+the built-in driver's boot arguments. `et_mx_packet.poll_us=250` is the default
+native poll interval; valid values are 50..10000 microseconds. Both parameters
+are read-only (0444), with mode fixed at probe: no runtime ownership switch or
+automatic fallback to raw/TUN. Native selection without CONFIG_NET fails with
+EOPNOTSUPP. The bootstrap token/resource/firmware-identity and initialized-CSPRNG
+requirements below remain mandatory, including the trusted producer's fresh
+private seed rules. Selecting native mode creates no bootstrap proof.
+
+The verbatim shared `netdev.h` registers `mxp%d`, an ARPHRD_NONE point-to-point
+raw-IP interface (IPv4/IPv6 as enabled in the kernel), maximum MTU1500, without
+Ethernet framing, hardware/driver checksum or TSO acceleration, or driver GSO
+types. Linux registration may add generic software GSO/GRO features; ordinary
+stack software segmentation still applies. No DMA is used. The unchanged
+default packet build enables IPv4 but not CONFIG_IPV6; IPv6 stack use requires a
+separately selected kernel configuration. A shared sleeping
+kernel thread is the **only** native transport pump, under the same MMIO mutex
+and unchanged v1 core. There is no frontend RX FIFO or concurrent raw delayed
+worker in native mode. Attach remains deferred until entropy is ready; fresh
+service must validate both states UP before any packet operation.
+The helper bounds RX/TX work, queues at most32 TX SKBs, expires locally pending
+TX after5 seconds, and retries credits independently of new enqueues. Polling
+uses a high-resolution sleep (at least2ms while administratively down), not a
+permanent spin or a sleeping `ndo_start_xmit`. These are software timing/bounds,
+not silicon performance guarantees or peer-liveness detection.
+
+`/dev/et_mx_packet` remains mode0600, CAP_SYS_ADMIN-gated, and single-open-owner,
+but that owner controls GET_INFO/QUIESCE only and may coexist with the netdev.
+Native read/write return EBUSY before size checks/usercopy, with cached terminal
+errors taking precedence. Native poll reports only terminal ERR/HUP, never raw
+packet readiness, and cannot fetch RX or service MMIO. Healthy native GET_INFO
+has no READ/WRITE ready bits; identities, raw CSR_TIME and core packet counters
+remain available. Closing/reopening the control fd changes neither the mode nor
+the session. The raw API semantics described below apply when native mode is off.
+
+Healthy `ip link down` is **nonterminal**: it disables/purges native traffic,
+not the shared session, indices or generation. The helper continues bounded
+service/credit draining, discarding RX while down; bringing the link back up
+does not reattach. In contrast, control-FD QUIESCE, shutdown/remove or a transport
+fault is one-way: publish owned-generation quiesce only where permitted, fence
+new MMIO under the parent mutex, then join the helper outside that mutex.
+Once a frontend fault is latched, teardown skips all core/MMIO calls even if
+the core's cached state remains UP; cached diagnostics are preserved.
+Remove unregisters/frees the netdev before releasing the parent object/devm
+mapping. The stop mutex serializes pointer retirement against repeated QUIESCE;
+an existing control fd remains local-only after teardown. No link-up can rearm
+a terminally stopped endpoint.
+
+The helper is created and assigned before misc registration exposes control fds.
+Registration failure stops/unregisters it before cleanup, including a deferred
+or already-attached session. The overlay installer exports `netdev.h` verbatim
+alongside the core/ABI headers and records its input SHA-256 in the manifest.
+No interface address, route, namespace, NAT, bridge, TUN or daemon is activated
+by the build/initramfs. Operators must explicitly configure an isolated,
+test-only interface after independent hardware/deployment authorization.
+This native path is offline-tested, **not** covered by the earlier raw/TUN
+hardware qualification; it changes neither recovery nor exclusive-memory gates.
+
 ## Optional packet-tools initramfs (no startup activation)
 
 The original two/three-argument `build-initramfs.sh` recipe still packages only
@@ -266,6 +327,21 @@ owned-generation publication, unowned/revoked-generation no-store behavior,
 idempotence, remove/open-fd lifetime, and GET_INFO/CSR_TIME continuity with every
 post-quiesce MMIO access forbidden. A held cancellation checks that the MMIO
 mutex is released and concurrent QUIESCE/remove cannot return before completion.
+The same ASan/UBSan frontend suite also runs native integration with an explicitly
+stubbed shared netdev API and the real frontend/core: bootstrap/entropy,
+poll bounds and NET-disabled/create failure, pre-publication identity/revocation,
+sole-pump/no-raw-worker/FIFO gates, control-only fd semantics/counters, fresh
+AGAIN, actual CRC faults, terminal service/result callbacks, registration-failure
+cleanup, deferred/attached stop and stale callbacks with all post-stop MMIO
+forbidden. Held helper stop/destroy hooks check unlocked MMIO mutex and serialized
+QUIESCE/remove/pointer retirement. These shims do not qualify the real helper's
+thread/queue/Linux stack; parent-owned shared tests cover those separately.
+Raw and native frontend-only fault tests leave the attached core UP, then forbid
+every MMIO access through repeated QUIESCE/remove, check helper stop, and verify
+unchanged cached core status/diagnostics.
+`python3 -B linux/test-packet-overlay.py` runs the actual installer on fresh
+synthetic trees, checking byte-verbatim header/driver export, input hashes,
+idempotence, exclusion of shims and saved-baseline/version/output-layout gates.
 `python3 -B linux/test-initramfs.py` tests the actual optional builder/ELF
 validator against real static guest tools, default-recipe compatibility,
 archive contents/root permissions, environment/argument opt-in, exclusion of

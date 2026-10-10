@@ -108,12 +108,20 @@ sizes change CPU cost. **9.33 MHz is the calibrated CLINT timer, not CPU
 frequency**. Results are verified application goodput, **not PCIe bandwidth**
 or maximum transport capacity; model rates are not hardware estimates.
 
-Parent-reported October 10, 2026 raw matrix: all nine pairs PASS, 4 MiB per
+Integration-time October 10, 2026 raw matrix: all nine pairs PASS, 4 MiB per
 active direction, three trials/mode; medians approximately **1.45 Mb/s H2G,
 2.36 Mb/s G2H, 2.88 Mb/s aggregate duplex**. Those summary values do not
-replace per-mode ranges/receipts. **TCP bandwidth testing is not yet complete**;
-the offline TCP-stream model does not establish hardware TCP bandwidth.
+replace per-mode ranges/receipts. TCP bandwidth testing was not yet complete
+at integration; the offline TCP-stream model did not establish hardware rates.
 Integration itself performed only local builds/models, no hardware deployment.
+
+That paragraph records the integration-time raw-only snapshot. The subsequent
+[completed raw/TCP report](../../../../doc/Maxion/MailboxPacketBandwidth.md) and
+[performance/integrity follow-up](../../../../doc/Maxion/MailboxPacketPerformance.md)
+contain the later actual hardware results and handoffs. The frozen benchmark
+sources here remain unchanged. The performance report separately identifies
+its one-line 1-ms raw-polling derivative; do not combine that pacing experiment
+with the unchanged benchmark or describe its gain as solely a driver change.
 
 ## Manual API test: one checker, one opposite echo
 

@@ -13,6 +13,22 @@ That separate run completed all 18 pairs and a clean unarmed/stopped handoff
 on October 10, 2026 at 10:58:24 PDT. Its application-goodput numbers are not
 PCIe bus-capacity measurements.
 
+The later [performance and integrity follow-up](MailboxPacketPerformance.md)
+qualifies the CRC32C table implementation, bounded demand receive and explicit
+adaptive bridge polling. It preserves the wire ABI, every integrity/generation
+check and all MMIO ordering/completion fences. The bridge's original default
+pacing remains available; the tested fast setting is `--active-poll-us 250` on
+both endpoints, using the isolated-network procedure and matching new drivers.
+
+That follow-up ended **October 10, 2026 at 13:52:56 PDT** with both endpoints
+fenced, Maxion stopped, an unarmed/default-SKIP cold boot, packet feature `N`,
+no packet endpoint, unchanged primary networking and a real PCIe SDK
+code-loading **3/3 PASS**. The tested host module is now `a1e16…` (default off),
+with its prior installed module preserved; DKMS source registration was not
+changed. This supersedes the older handoff's installed-module snapshot below,
+not its historical evidence. See the report for exact artifacts, rejected
+experiments, finite measurement limits and cleanup evidence.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

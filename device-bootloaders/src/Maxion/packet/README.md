@@ -221,7 +221,7 @@ RX-no-sleep default regressed TCP with the legacy drivers and is not retained.
 Legacy duration waits retain their original possible10-ms poll/1-ms sleep
 overshoot; no high-resolution wait or additional clock reads enter that path.
 
-**Offline experiment, explicit opt-in only:** `--active-poll-us N`, N50..10000
+**Explicit opt-in:** `--active-poll-us N`, N50..10000
 (microseconds), enables `ppoll` with a positive timespec relative timeout.
 Each successful whole-packet read into a bounded queue **or** successful
 whole-packet destination write renews a20-ms recent-traffic window on local
@@ -248,11 +248,15 @@ Linux/glibc support is required; `_GNU_SOURCE` exposes ppoll, and local Linux
 This changes no kernel/ABI, queue size, one-packet-per-direction fairness,
 packet validation, or error/delivery semantics.
 
-Keep the default0 throughout evaluation. Parent-owned, separately authorized
-hardware comparisons must test N1000,250,100 with the read/poll-demand-RX drivers
-(whose periodic worker remains unchanged), including bidirectional pressure,
-integrity, throughput and CPU cost, before any default decision. Offline virtual
-time tests are not performance evidence; old-driver RX pacing can matter.
+The October 10, 2026 [performance qualification](../../../doc/Maxion/MailboxPacketPerformance.md)
+tested N1000,250,100 with the read/poll-demand-RX drivers, whose periodic worker
+remains unchanged. **N250 was selected for that single-core configuration**;
+use the option on both bridges within the already verified isolated namespaces.
+The default remains0 for legacy-driver compatibility, not an automatic fast-mode
+selection. Whole-byte verification, long duplex stress and CPU-contention checks
+passed; finite goodput samples are not a universal optimum or PCIe-capacity
+claim. Requalify timing/CPU cost on other configurations. Offline virtual-time
+tests are not performance evidence; old-driver RX pacing demonstrably matters.
 Default duration is10000 **machine-local CLOCK_MONOTONIC** milliseconds; use a
 generous `--duration-ms` and host supervision for guest sessions until calibrated. SIGINT/TERM terminates; pending local queue
 counts are reported/discarded, not falsely declared delivered. No reset occurs.

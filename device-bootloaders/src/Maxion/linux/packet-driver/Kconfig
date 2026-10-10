@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config ET_MX_PACKET
+	bool "Esperanto Maxion opt-in PC-MX packet endpoint"
+	depends on RISCV && 64BIT && OF && HAS_IOMEM
+	help
+	  Built-in single-owner packet endpoint. The default Maxion device tree
+	  contains no packet node. An explicit firmware bootstrap handoff is
+	  mandatory before any PC-MX access. No DMA or interrupt support.

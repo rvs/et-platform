@@ -220,3 +220,22 @@ storage, networking, Sv48, long-running stress, and safe concurrent SDK allocati
 remain unvalidated. The kernel still includes some unused defconfig facilities.
 Known hardware errata remain; this boot result does not establish general-purpose
 OS isolation or production SMP reliability.
+
+## Opt-in packet endpoint (offline, not hardware-qualified)
+
+The build now reproducibly installs a built-in platform-driver overlay and the
+verbatim shared `et-common-libs` packet core; modules remain disabled. Network
+and TUN support are available but no bridge/service is activated. The normal
+Linux DTS still has no packet node and cannot probe PC-MX. The separate packet
+DTS also requires a trusted, current firmware initialization/identity handoff
+before even its first mailbox read; selecting that DTS alone is insufficient.
+See [PacketDriver.md](PacketDriver.md) for build inputs, the bootstrap contract,
+root-only packet API, raw time-counter diagnostic, and offline mock tests.
+Firmware/host readiness, physical ordering and deployment remain parent-review
+and authorized-hardware-test gates.
+`build-initramfs.sh` additionally accepts an explicit fourth `packet-tools-dir`
+argument (or `PACKET_TOOLS_DIR`) to validate/package only the static RISC-V
+`mxpctl`/`mxp-tun` executables. Without it the original archive/init recipe is
+unchanged; installing tools starts no daemon/interface. See PacketDriver.md for
+packaging tests, devtmpfs TUN availability, and the LIVE private bootstrap seed
+contract. No boot seed or activated DT is part of an ordinary build.

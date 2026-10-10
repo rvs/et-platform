@@ -10,9 +10,29 @@ add_subdirectory(include)
 set(LINKER_SCRIPT_DEPENDENCY ${SHARED_INC_DIR}/bl_layout.ld)
 set(ZEBU_TARGET SP_RAM)
 
+option(MAXION_PACKET_ENABLE "EXPERIMENTAL boot-only PC-MX mailbox (requires hardware review)" OFF)
+
+# In a monorepo build use source-owned API headers in their installed namespace.
+# /opt/et may still contain an older device API without DM_CMD_MAXION_CTL.
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../device-api/include")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/include/esperanto")
+    file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/../../../device-api/include"
+        "${CMAKE_CURRENT_BINARY_DIR}/include/esperanto/device-apis" SYMBOLIC)
+endif()
+if (MAXION_PACKET_ENABLE)
+    if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../et-common-libs/include/transports/mxpacket/discovery.h")
+        message(FATAL_ERROR "MAXION_PACKET_ENABLE requires the coordinated mxpacket shared ABI source tree")
+    endif()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/include/transports")
+    file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/../../../et-common-libs/include/transports/mxpacket"
+        "${CMAKE_CURRENT_BINARY_DIR}/include/transports/mxpacket" SYMBOLIC)
+endif()
+
 # BL2 build variants
 foreach(BL2_BUILD_VARIANT IN ITEMS production fast-boot testframework mdi_enabled linux)
     set(TARGET_NAME ServiceProcessorBL2_${BL2_BUILD_VARIANT})
+    set(MAXION_SOURCES)
+    set(MAXION_PACKET_BUILD 0)
 
     if (BL2_BUILD_VARIANT STREQUAL "fast-boot")
         # Fast Boot version
@@ -61,6 +81,15 @@ foreach(BL2_BUILD_VARIANT IN ITEMS production fast-boot testframework mdi_enable
            )
     endif()
     
+    # Only the real linux BL2 has the approved early-init/late-PCI startup sequence.
+    # In particular, TF interception must never initialize or advertise this page.
+    if (MAXION_PACKET_ENABLE AND BL2_BUILD_VARIANT STREQUAL "linux")
+        set(MAXION_PACKET_BUILD 1)
+        list(APPEND MAXION_SOURCES
+            ${CMAKE_CURRENT_SOURCE_DIR}/driver/maxion_packet.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/driver/maxion_packet_arm.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/driver/maxion_packet_iatu.c)
+    endif()
               
 
     add_riscv_executable(${TARGET_NAME}
@@ -132,6 +161,7 @@ foreach(BL2_BUILD_VARIANT IN ITEMS production fast-boot testframework mdi_enable
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
             $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
             $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/src/Maxion/Bootrom>
+
             $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/esperanto-fw>
     )
     target_compile_definitions(${TARGET_NAME}.elf
@@ -140,6 +170,7 @@ foreach(BL2_BUILD_VARIANT IN ITEMS production fast-boot testframework mdi_enable
             -DFAST_BOOT=${FAST_BOOT}
             -DTEST_FRAMEWORK=${TEST_FRAMEWORK}
             -DLINUX_MODE=${LINUX_MODE}
+            -DMAXION_PACKET_ENABLE=${MAXION_PACKET_BUILD}
     )
     target_link_libraries(${TARGET_NAME}.elf
         PRIVATE

@@ -25,11 +25,22 @@ address.
 Firmware is the sole full-page initializer. Before releasing guest or exposing
 host readiness, it writes all 1024 aligned words (including ring storage and
 reserved words), then installs immutable metadata and a nonzero fresh 128-bit
-firmware initialization identity from Vault TRNG (fail closed if unavailable), drains, writes PAGE_INITIALIZED, drains, and
+firmware initialization identity, drains, writes PAGE_INITIALIZED, drains, and
 only then advertises external readiness. That identity MUST distinguish each
 page initialization; a constant, retained stale identity or reset-to-zero boot
-counter is not adequate. Firmware uses Vault TRNG; if that source is unavailable or fails, the feature
-fails closed rather than advertising a constant/weak identity. Never clear an active page. Firmware
+counter is not adequate. The one-boot operator interlock supplies a freshly
+host-CSPRNG-generated 128-bit nonce, retained only after its current challenge
+is confirmed. Firmware freezes that nonce as the initialization ID. Missing,
+zero or unconfirmed identity fails closed; there is no timer/counter fallback.
+The nonce is public identity, not a secret or authentication credential.
+Freshness and nonreuse are trusted-operator requirements: firmware cannot prove
+the operator's entropy provenance or compare against every previous boot.
+The arm token's hex pairs denote bytes in text order. For example, the
+**test-only** token `0123456789abcdeffedcba9876543210` becomes numeric identity
+words `67452301 efcdab89 98badcfe 10325476`; serializing those words LE32
+reproduces the original 16 token bytes. Leading zero bytes are retained. This
+public ID must never be reused as the guest's separate secret RNG seed.
+Never clear an active page. Firmware
 restart, host driver loss/reprobe and guest reboot are fail-stop v1 events:
 recover by externally coordinated cold card/firmware reset after all accessors
 and outstanding writes are stopped/drained. No transparent session restart.
@@ -290,7 +301,7 @@ externally coordinated cold initialization path, not this ioctl.
 
 ## Qualification gates / test evidence
 
-Deployment gates: functioning Vault TRNG, trusted out-of-page
+Deployment gates: a fresh trusted-operator initialization identity, trusted out-of-page
 readiness/discovery, and qualified mapping. Parent review: state/offset ownership,
 API shape, CRC coverage, and proof assumptions for order/drain. No capability ABI
 constants are selected unilaterally. Implemented core + independent
@@ -315,11 +326,15 @@ word atomicity and real barrier/drain proof remain deployment gates.
 `MXP_M_FW_FAULT` at0x048 is firmware-owned, initially0. Any nonzero value is
 terminal revocation: attach and service refuse it and never clear it. Reserved
 zero checks now start at0x04c. Firmware writes no peer states and never clears
-PAGE_FLAGS to revoke an active session. Firmware fresh initialization identity
-comes from Vault TRNG; unavailable entropy fails the feature closed, no constant
-fallback. Pre-guest hello STOP with entirely unclaimed guest words and host
+PAGE_FLAGS to revoke an active session. Firmware initialization identity comes
+from the fresh host-CSPRNG nonce accepted by the physical one-boot interlock;
+the timer challenge is not its entropy source. The mailbox feature requires no
+Vault TRNG or crypto DMA, including on development boards that skip Vault.
+Pre-guest hello STOP with entirely unclaimed guest words and host
 DOWN/OFFER need not poison the page; any guest claim/UP requires terminal
-revocation after cores stop, with late-claim ordering reviewed by firmware.
+revocation before core reset when already observed, and a post-stop recheck
+must revoke late claims. No snapshot permits clearing or rearming an old page;
+incoming-write ordering and reset fencing remain firmware qualification gates.
 
 Canonical discovery constants are now shared `mxpacket/discovery.h` (same
 ET_PACKET_CAP_* names as host proposal). Descriptor type8, 64 bytes extends DIR

@@ -18,6 +18,7 @@
 #include "bl2_flash_fs.h"
 #include "bl2_pmic_controller.h"
 #include "bl2_build_configuration.h"
+#include "maxion_packet.h"
 
 #include "bl2_main.h"
 #include "bl2_timer.h"
@@ -387,11 +388,30 @@ static void taskMain(void *pvParameters)
     // Initialize Maxion Uncore PLL to 933MHz, and Maxion Core PLL to 1500MHz
     Maxion_Init(MAXION_PLL_MHZ_933, MAXION_PLL_MHZ_1500);
 
+#if MAXION_PACKET_ENABLE
+    /* DEFAULT SKIP permits recovery/OTA after a bad one-boot experiment. Until
+     * fresh physical arm there is no iATU4, PC-MX or TRNG access. */
+    if (Maxion_Packet_Request_Arm())
+    {
+        Maxion_Reset_Warm_Core_Assert();
+        /* Validated operator-CSPRNG ID has no Vault dependency. Keep the original
+         * early Maxion boot placement; all global Vault behavior stays untouched. */
+        int packet_init_result = Maxion_Packet_Init();
+        ASSERT_FATAL(packet_init_result != -2,
+                     "cold packet iATU qualification failed; card reset required!")
+        Maxion_Boot(0xF /* hartmask */, 0 /* flags */);
+    }
+    else
+    {
+        Maxion_Boot(0xF /* hartmask */, 0 /* flags */);
+    }
+#else
     // Boot stub into the Maxion boot RAM, optional MAXION_BL1 next stage (e.g. OpenSBI)
     // from flash, release the cores and report (see maxion_configuration.c / bootrom.S).
     // All four harts go into the next stage (OpenSBI parks the secondaries in its HSM).
     // The host can re-run this at any time with DM_CMD_MAXION_CTL (services/maxion_service.c).
     Maxion_Boot(0xF /* hartmask */, 0 /* flags */);
+#endif
 
 #endif
 
@@ -420,6 +440,7 @@ static void taskMain(void *pvParameters)
         status = crypto_init(get_service_processor_bl2_data()->vaultip_coid_set);
         ASSERT_FATAL(status == STATUS_SUCCESS, "crypto_init() failed!")
     }
+
 
 #if !(FAST_BOOT || TEST_FRAMEWORK)
     // Extract Minion FW from Flash, authenticate and load to DDR
@@ -540,6 +561,10 @@ static void taskMain(void *pvParameters)
     init_dm_sampling_task();
 
     /* Inform Host Device is Ready */
+#if MAXION_PACKET_ENABLE
+    /* Normal PCI memory, iATUs and MSI startup finished before capability readiness. */
+    Maxion_Packet_Publish();
+#endif
     Log_Write(LOG_LEVEL_CRITICAL, "SP Device Ready!\r\n");
     DIR_Set_Service_Processor_Status(SP_DEV_INTF_SP_BOOT_STATUS_DEV_READY);
 

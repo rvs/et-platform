@@ -24,7 +24,7 @@
 #define ET_PACKET_CAP_VERSION_OFF    36u
 #define ET_PACKET_CAP_FLAGS_OFF      40u
 #define ET_PACKET_CAP_IATU_OFF       44u
-#define ET_PACKET_CAP_FW_ID_OFF      48u /* four LE words, Vault TRNG identity */
+#define ET_PACKET_CAP_FW_ID_OFF      48u /* four LE words, fresh boot initialization ID */
 #define ET_PACKET_CAP_IATU           4u
 #define ET_PACKET_CAP_BAR            0u
 #define ET_PACKET_CAP_BAR_OFFSET     0x7fffff000ULL

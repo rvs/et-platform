@@ -33,10 +33,11 @@ void Maxion_SetVoltage(uint8_t voltage);
 /* Maxion_Boot() only: program MAX_RESET_BOOT_VECTOR = R_MX_ROM before the release (SP side, not passed to the stub) */
 #define MAXION_BOOT_FLAG_SET_BOOT_VECTOR 0x100u
 
-/*! \fn void Maxion_Wake_Harts(uint64_t hartmask)
+/*! \fn int Maxion_Wake_Harts(uint64_t hartmask)
     \brief Ends the wfi of secondary harts parked in the boot stub (CLINT msip write).
+    Returns -1 if cold recovery is required after failed initialization/eviction.
 */
-void Maxion_Wake_Harts(uint64_t hartmask);
+int Maxion_Wake_Harts(uint64_t hartmask);
 
 /*! \fn void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask,
                                    uint64_t flags, uint64_t probe)
@@ -60,10 +61,11 @@ void Maxion_Report_Boot_Status(uint64_t mtime_before, uint32_t elapsed_ms);
 */
 int Maxion_Shire_Cache_Evict(void);
 
-/*! \fn void Maxion_Stop(void)
+/*! \fn int Maxion_Stop(void)
     \brief Hold the cores in warm reset and clean their L2 (prerequisite for staging a new image).
+    Returns -1 on eviction failure; cores remain in reset and DDR must NOT be restaged.
 */
-void Maxion_Stop(void);
+int Maxion_Stop(void);
 
 /*! \fn int Maxion_Start(...)
     \brief Stop, install the boot stub + parameter block, release the cores, wake the harts in

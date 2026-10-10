@@ -22,6 +22,7 @@
 
 #include "bl2_maxion_service.h"
 #include "maxion_configuration.h"
+#include "maxion_packet.h"
 #include "dm.h"
 #include "sp_host_iface.h"
 #include "bl2_timer.h"
@@ -49,7 +50,10 @@ void maxion_service_process_request(tag_id_t tag_id, msg_id_t msg_id, void *buff
         case MAXION_CTL_OP_STATUS:
             break;
         case MAXION_CTL_OP_STOP:
-            Maxion_Stop();
+            if (Maxion_Stop() != 0)
+            {
+                status = GENERAL_ERROR; /* cores held in reset; DDR staging is unsafe */
+            }
             break;
         case MAXION_CTL_OP_START:
             settle_ms = cmd->req.settle_ms;
@@ -60,11 +64,16 @@ void maxion_service_process_request(tag_id_t tag_id, msg_id_t msg_id, void *buff
             if (0 != Maxion_Start(cmd->req.entry, cmd->req.dtb, cmd->req.hartmask, cmd->req.flags, cmd->req.probe,
                                   settle_ms))
             {
-                status = GENERAL_ERROR; /* no entry given and no MAXION_BL1 in flash: cores parked in the stub */
+                status = GENERAL_ERROR; /* initialization/eviction failure, or no next-stage entry */
             }
             break;
         case MAXION_CTL_OP_WAKE:
-            Maxion_Wake_Harts(cmd->req.hartmask);
+            /* DM Wake is a lifecycle event, unlike initial boot's internal wake. */
+            Maxion_Packet_Before_Wake();
+            if (Maxion_Wake_Harts(cmd->req.hartmask) != 0)
+            {
+                status = GENERAL_ERROR;
+            }
             break;
         default:
             status = GENERAL_ERROR; /* unknown op */

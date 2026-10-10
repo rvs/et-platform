@@ -54,6 +54,8 @@
 #include <stddef.h>
 
 #include "maxion_configuration.h"
+#include "maxion_packet.h"
+#include "maxion_packet_io.h"
 #include "maxion_bootrom.h"
 #include "bl2_cache_control.h" /* SC_BANK_NUM */
 
@@ -87,6 +89,9 @@
 #endif
 
 #define RISCV_NOP_INSTRUCTION_ENCODING (uint32_t)0x00000013
+
+/* A failed eviction is terminal until full-card reset. */
+static int maxion_eviction_failed;
 
 inline __attribute__((always_inline)) uint8_t get_highest_set_bit_offset(uint64_t shire_mask)
 {
@@ -312,8 +317,18 @@ void Maxion_Set_Boot_Params(uint64_t entry, uint64_t dtb, uint64_t hartmask, uin
     p[0] = MAXION_BOOT_PARAM_MAGIC;
 }
 
-void Maxion_Wake_Harts(uint64_t hartmask)
+int Maxion_Wake_Harts(uint64_t hartmask)
 {
+#if MAXION_PACKET_ENABLE
+    if (Maxion_Packet_Runtime_Requested() && !Maxion_Packet_Initialized())
+    {
+        return -1;
+    }
+#endif
+    if (maxion_eviction_failed)
+    {
+        return -1;
+    }
     /* Secondary harts sleep in wfi inside the boot stub; a pending CLINT software
        interrupt ends the wfi (they never take it, mstatus.MIE == 0). */
     for (uint32_t hart = 0; hart < 4; hart++)
@@ -323,6 +338,7 @@ void Maxion_Wake_Harts(uint64_t hartmask)
             iowrite32(R_MX_CLINT_BASEADDR + 4u * hart, 1);
         }
     }
+    return 0;
 }
 
 void Maxion_Clear_Boot_Status(void)
@@ -387,12 +403,36 @@ int Maxion_Shire_Cache_Evict(void)
     return status;
 }
 
-void Maxion_Stop(void)
+/* An incomplete eviction cannot be recovered by retrying STOP: a dirty line may already
+   have raced a caller's DDR write. Require a full-card reset after any eviction failure. */
+int Maxion_Stop(void)
 {
     /* Hold the four cores in warm reset (uncore, PLLs, clocks and the debug module keep their
        state) and clean their L2.  Idempotent. */
+    Maxion_Packet_Before_Stop(); /* terminal revoke before reset if already claimed */
     Maxion_Reset_Warm_Core_Assert();
-    (void)Maxion_Shire_Cache_Evict();
+#if MAXION_PACKET_ENABLE
+    if (Maxion_Packet_Runtime_Requested())
+    {
+        maxion_packet_order();
+        uint32_t reset = ioread32(R_SP_CRU_BASEADDR + RESET_MANAGER_RM_MAX_WARM_OFFSET);
+        maxion_packet_order();
+        if (RESET_MANAGER_RM_MAX_WARM_CORE_RSTN_GET(reset) != 0)
+        {
+            maxion_eviction_failed = 1;
+            Maxion_Packet_Failstop();
+            return -1;
+        }
+    }
+#endif
+    if (maxion_eviction_failed || Maxion_Shire_Cache_Evict() != 0)
+    {
+        maxion_eviction_failed = 1;
+        Maxion_Packet_Failstop();
+        return -1;
+    }
+    Maxion_Packet_After_Stop();
+    return 0;
 }
 
 int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags, uint64_t probe,
@@ -400,7 +440,19 @@ int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags
 {
     uint64_t mtime_before;
 
-    Maxion_Stop();
+#if MAXION_PACKET_ENABLE
+    if (Maxion_Packet_Runtime_Requested() && !Maxion_Packet_Initialized())
+    {
+        Maxion_Reset_Warm_Core_Assert();
+        return -1;
+    }
+#endif
+
+    if (Maxion_Stop() != 0)
+    {
+        Log_Write(LOG_LEVEL_ERROR, "MAXION: refusing DDR restage/release after failed eviction\r\n");
+        return -1;
+    }
     Maxion_Initialize_Boot_Code();
     Maxion_Clear_Boot_Status();
 
@@ -422,6 +474,7 @@ int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags
     SERIAL_init(PU_UART1);
 
     mtime_before = Maxion_Read_Mtime();
+    Maxion_Packet_After_Stop(); /* preserve late claim evidence before a new guest can attach */
     Maxion_Reset_Warm_Core_Release();
     if (entry)
     {
@@ -439,6 +492,18 @@ int Maxion_Start(uint64_t entry, uint64_t dtb, uint64_t hartmask, uint64_t flags
 
 void Maxion_Get_Status(struct maxion_status_t *st)
 {
+#if MAXION_PACKET_ENABLE
+    if (Maxion_Packet_Runtime_Requested() && !Maxion_Packet_Initialized())
+    {
+        /* Boot was refused before parameter/status SRAM initialization. Ordinary DM
+         * STATUS must remain usable without reading potentially parity-invalid SRAM. */
+        memset(st, 0, sizeof(*st));
+        st->rm_max_warm = ioread32(R_SP_CRU_BASEADDR + RESET_MANAGER_RM_MAX_WARM_OFFSET);
+        st->rm_max_cold = ioread32(R_SP_CRU_BASEADDR + RESET_MANAGER_RM_MAX_COLD_OFFSET);
+        st->mtime = Maxion_Read_Mtime();
+        return;
+    }
+#endif
     const volatile uint64_t *p = (const volatile uint64_t *)(R_MX_ROM_BASEADDR + MAXION_BOOT_PARAM_OFFSET);
     uint8_t *mb = (uint8_t *)st + offsetof(struct maxion_status_t, mailbox);
 
@@ -561,6 +626,22 @@ void Maxion_Boot(uint64_t hartmask, uint64_t flags)
     uint64_t entry = 0;
     uint64_t mtime_before;
     const uint32_t settle_ms = 1000u;
+
+    if (maxion_eviction_failed)
+    {
+        Maxion_Reset_Warm_Core_Assert();
+        Log_Write(LOG_LEVEL_ERROR, "MAXION: boot refused after failed eviction\r\n");
+        return;
+    }
+
+#if MAXION_PACKET_ENABLE
+    if (Maxion_Packet_Runtime_Requested() && !Maxion_Packet_Initialized())
+    {
+        Maxion_Reset_Warm_Core_Assert();
+        Log_Write(LOG_LEVEL_ERROR, "MAXION: packet init failed; refusing guest release\r\n");
+        return;
+    }
+#endif
 
     /* The cores start at R_MX_ROM (0x10000): the ROM programs MAX_RESET_BOOT_VECTOR to it
        (read back on silicon), so we only write it when explicitly asked. */

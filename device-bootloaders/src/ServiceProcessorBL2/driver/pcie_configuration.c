@@ -20,6 +20,10 @@
 #include <interrupt.h>
 #include "bl2_reset.h"
 #include "mem_controller.h"
+#include "maxion_packet.h"
+#if MAXION_PACKET_ENABLE
+#include "config/mgmt_dir_regs.h"
+#endif
 
 #include "hwinc/dwc_pcie4_phy_x4_ns.h"
 #include "hwinc/sp_cru_reset.h"
@@ -660,6 +664,9 @@ static void pcie_init_atus(void)
     } while (baseAddr == 0x0ULL);
     Log_Write(LOG_LEVEL_INFO, "done!\r\n");
     Log_Write(LOG_LEVEL_INFO, "pcie_init_atus: BAR0 baseAddr: %lx\r\n", baseAddr);
+#if MAXION_PACKET_ENABLE
+    const uint64_t packet_bar0_base = baseAddr;
+#endif
 
     uint64_t region_size;
 
@@ -713,6 +720,29 @@ static void pcie_init_atus(void)
                           R_PU_TRG_PCIE_SIZE);              /* size */
 
     baseAddr += R_PU_TRG_PCIE_SIZE;
+
+#if MAXION_PACKET_ENABLE
+    int packet_map_result = Maxion_Packet_Configure_Host_Map(packet_bar0_base, region_size);
+    if (packet_map_result == -2)
+    {
+        /* A mirrored/unimplemented register could have damaged an active mapping,
+         * or the candidate could not be disabled after failed verification.
+         * NEVER attempt live restoration or advertise normal device readiness. */
+        Maxion_Packet_Failstop();
+        Maxion_Reset_Warm_Core_Assert();
+        DIR_Set_Service_Processor_Status(SP_DEV_INTF_SP_BOOT_STATUS_BOOT_ERROR);
+        miscControl1 =
+            PE0_DWC_EP_PCIE_CTL_DBI_SLAVE_PF0_PORT_LOGIC_MISC_CONTROL_1_OFF_DBI_RO_WR_EN_MODIFY(
+                miscControl1, 0);
+        iowrite32(PCIE0 + PE0_DWC_EP_PCIE_CTL_DBI_SLAVE_PF0_PORT_LOGIC_MISC_CONTROL_1_OFF_ADDRESS,
+                  miscControl1);
+        Log_Write(LOG_LEVEL_ERROR, "MXPK: fatal iATU preservation/disable failure; full-card reset required\r\n");
+        while (1)
+        {
+            MS_DELAY_GENERIC(1000)
+        }
+    }
+#endif
 
     miscControl1 =
         PE0_DWC_EP_PCIE_CTL_DBI_SLAVE_PF0_PORT_LOGIC_MISC_CONTROL_1_OFF_DBI_RO_WR_EN_MODIFY(

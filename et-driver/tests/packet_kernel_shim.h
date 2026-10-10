@@ -36,8 +36,9 @@ typedef unsigned int __poll_t;
 #define mb() atomic_thread_fence(memory_order_seq_cst)
 #define smp_load_acquire(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
 #define smp_store_release(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
-#define IS_ERR(x) false
-#define PTR_ERR(x) (-EINVAL)
+#define ERR_PTR(x) ((void *)(intptr_t)(x))
+#define IS_ERR(x) ((uintptr_t)(x) >= (uintptr_t)-4095)
+#define PTR_ERR(x) ((intptr_t)(x))
 #define MODULE_DEVICE_TABLE(a,b)
 #define MODULE_LICENSE(a)
 #define MODULE_DESCRIPTION(a)
@@ -169,8 +170,15 @@ static inline unsigned long copy_to_user(void *dst,const void *src,size_t n) {
 static inline unsigned long copy_from_user(void *dst,const void *src,size_t n) { return copy_to_user(dst,src,n); }
 struct device { int unused; };
 struct miscdevice { int minor; const char *name; const struct file_operations *fops; unsigned int mode; struct device *parent; };
-static inline int misc_register(struct miscdevice *m) { (void)m; return 0; }
-static inline void misc_deregister(struct miscdevice *m) { (void)m; }
+static int mock_misc_error;
+static unsigned mock_misc_registers, mock_misc_deregisters;
+static void (*mock_misc_publish)(struct miscdevice *);
+static inline int misc_register(struct miscdevice *m) {
+    mock_misc_registers++;
+    if (mock_misc_publish) mock_misc_publish(m);
+    return mock_misc_error;
+}
+static inline void misc_deregister(struct miscdevice *m) { (void)m; mock_misc_deregisters++; }
 
 #define __ET_PCI_DEV_H
 #define PAGE_SIZE 4096u

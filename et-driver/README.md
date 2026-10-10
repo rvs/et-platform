@@ -55,6 +55,8 @@ the one-shot local reservation also rejects later ops/MM rediscovery coverage. D
 
 ### Packet API and ownership
 
+These packet-byte operations describe the default raw mode.
+
 * Mode `0600`, owner root; open additionally requires `CAP_SYS_ADMIN`. Only one
   active open owner is permitted. Duplicated descriptors may share that owner.
 * Each successful `write` enqueues exactly one 1–1500-byte packet. Zero length
@@ -126,12 +128,60 @@ GET_INFO remains available only on an already-open fd. Recovery is the existing
 coordinated cold firmware/card reset + driver re-probe. The ioctl itself performs
 no reset or reattachment and does not authorize hardware maintenance.
 
+### Experimental native IP netdev (unqualified, opt-in)
+
+Read-only module parameters `mx_packet=1 mx_packet_netdev=1` select a native
+`etmx%d` interface instead of raw packet-byte I/O for that binding. The existing
+firmware-capability, RNG, discovery, strict-UC mapping and alias-exclusion gates
+still apply; `mx_packet_netdev` alone does nothing. Mode cannot change at runtime.
+`mx_packet_poll_us` selects the native helper's requested microsecond polling
+interval (default 250, accepted range 50–10000); it does not alter raw-mode
+scheduling. A kernel without networking support cannot create this endpoint.
+
+This is an **experimental, hardware-unqualified implementation**, not evidence
+of lower latency, higher throughput or any measured gain. The shared helper
+provides a point-to-point `ARPHRD_NONE` IPv4/IPv6 interface with no Ethernet
+headers and an MTU ceiling of 1500. Hardware offloads are not advertised;
+generic Linux software GSO/GRO features may still appear. Netpoll is unsupported.
+It pumps the unchanged shared core directly under the same MMIO mutex, using
+bounded work, one bounded SKB queue and a sleeping kernel thread. The raw RX
+FIFO and delayed worker do not participate. Configure addresses/routes separately
+on both endpoints; no native
+interface is automatically enabled or deployed by this change.
+
+The root-only, `CAP_SYS_ADMIN`, exclusive misc fd remains a **control fd** for
+`GET_INFO` and `QUIESCE` and may coexist with the netdev. Native-mode raw
+`read`/`write` return `EBUSY` without copying packet bytes or accessing MMIO;
+a cached terminal fault/stop error takes precedence, including for zero-length
+or oversized requests. `poll` is also cached-only: it reports terminal errors,
+never raw read/write readiness, MMIO validation or demand RX. The native pump
+diagnoses new faults and wakes control waiters. `GET_INFO` retains its explicit
+diagnostic refresh, identities and core enqueue/receive counters, but has no raw
+ready bits. Do not run the raw userspace packet bridge in native mode.
+
+Healthy `ip link down` only disables/purges native traffic; it does not quiesce
+or reset the core session. Closing the control fd is likewise not shutdown.
+Explicit `QUIESCE` remains the one-way local maintenance fence: publish
+quiescence while the mapping is live, stop/join the native pump, then unmap.
+AER/removal fences the pump without touching potentially dead MMIO; removal
+unregisters the interface before dropping the parent reference. Neither native
+link reopening nor control-fd reopening can rearm a terminally stopped session.
+The existing coordinated cold recovery and both-endpoint maintenance rules
+still apply. No native hardware qualification is claimed by the historical raw
+deployment observations below.
+
+Offline compilation against local Linux 6.8 headers does **not** establish
+compatibility with the production host's
+`5.15.140-release-94a7f6a-81353a4` kernel. Matching production headers were not
+available for this integration's offline build checks; native support on that
+kernel still requires an exact-header build and separate qualification.
+
 ### Build/package dependency and offline tests
 
 The implementation uses the **one shared portable core**, not a copied ABI fork.
 An in-tree build reads `../et-common-libs/include`; a standalone build may set
 `MXP_INCLUDE_DIR` to that include directory. Before exporting only `et-driver`
-to another build host, run `make packet-headers`. This exports the five current
+to another build host, run `make packet-headers`. This exports the six current
 shared headers verbatim under ignored `include/transports/mxpacket/`; DKMS/AKMS
 targets do this automatically before packaging. `MXP_HEADER_SOURCE` can specify
 an alternative authoritative `mxpacket` directory. Export again after changing
@@ -152,7 +202,12 @@ Commands above are from the repository root. Tests cover absent/invalid
 capability and bounds/alias rejection, actual 72-byte management-header layouts,
 exclusive/root ownership, whole-frame API, short/EFAULT retention, persistent
 reopen, bounded RX, TX-full bidirectional progress, cancellation/fault wakeups,
-and open-fd removal lifetime. Mock scheduling does not qualify real kernel
+and open-fd removal lifetime. Native integration additionally covers parameter
+and discovery gates, create/register failure cleanup, control-only isolation,
+real-core transfer/diagnostics, fresh validation, pump fencing, and concurrent
+control QUIESCE vs unregister. These frontend tests use a contract stub for the
+shared netdev API; they do **not** test actual Linux SKBs, helper queues/expiry,
+native thread scheduling or networking. Mock scheduling does not qualify real kernel
 scheduling, MMIO faults, PAT behavior or physical posted-write completion.
 
 For the October 10, 2026 single-card/single-core deployment, API, traffic,

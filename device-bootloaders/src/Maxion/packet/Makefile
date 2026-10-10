@@ -39,9 +39,11 @@ $(OUT)/sanitize/test-quiesce: test-quiesce.c $(HEADERS)
 test: host $(OUT)/mock-info.so $(OUT)/x86_64/test-quiesce
 	python3 -B test-offline.py --bin-dir $(OUT)/x86_64 --mock-info $(OUT)/mock-info.so
 	python3 -B test-bootstrap.py --bin-dir $(OUT)/x86_64 --mock-info $(OUT)/mock-info.so
+	python3 -B test-bridge.py --out $(OUT) --cc "$(HOST_CC)"
 test-sanitize: sanitize $(OUT)/mock-info.so $(OUT)/sanitize/test-quiesce
 	python3 -B test-offline.py --bin-dir $(OUT)/sanitize --mock-info $(OUT)/mock-info.so --asan-runtime "$$($(HOST_CC) -print-file-name=libasan.so)"
 	python3 -B test-bootstrap.py --bin-dir $(OUT)/sanitize --mock-info $(OUT)/mock-info.so --asan-runtime "$$($(HOST_CC) -print-file-name=libasan.so)"
+	python3 -B test-bridge.py --out $(OUT) --cc "$(HOST_CC)" --sanitize
 initramfs-inputs: riscv64
 	printf '%s\t%s\t0755\n' '$(OUT)/riscv64/mxpctl' '/usr/bin/mxpctl' '$(OUT)/riscv64/mxp-tun' '/usr/bin/mxp-tun' > $(OUT)/initramfs-install.tsv
 	sha256sum $(OUT)/riscv64/mxpctl $(OUT)/riscv64/mxp-tun > $(OUT)/initramfs-inputs.sha256

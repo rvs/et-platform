@@ -117,14 +117,19 @@ int main(int argc, char **argv) {
             r = poll(p, 2, 10);
             if (r < 0 && errno != EINTR) { fail("bridge poll"); rc = 1; break; }
             if (r > 0) {
+                int readable = 0;
                 for (unsigned k = 0; k < 2; ++k) if ((p[k].revents & (POLLERR | POLLNVAL)) ||
                     ((p[k].revents & POLLHUP) && !(p[k].revents & POLLIN))) {
                     errno = ENODEV; fail("bridge endpoint fault/hangup"); rc = 1;
                 }
                 if (rc) break;
+                for (unsigned k = 0; k < 2; ++k)
+                    readable |= p[k].events & p[k].revents & POLLIN;
                 /* Generic POLLOUT may not fit the queued packet. Bound retry
-                 * rate without dropping opposite-direction polling. */
-                struct timespec pause = { .tv_nsec = 1000000 }; nanosleep(&pause, NULL);
+                 * rate, but service requested readable input immediately. */
+                if (!readable) {
+                    struct timespec pause = { .tv_nsec = 1000000 }; nanosleep(&pause, NULL);
+                }
             }
         }
     }

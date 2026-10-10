@@ -214,6 +214,9 @@ existing supplied TUN fd's flags. Interface MTU must already be<=requested
 It uses bounded8-packet queues in each direction and nonblocking reads/writes.
 When packet TX is full, packet RX and TUN TX still poll/progress; when a bounded
 queue fills, input is backpressured. Oversized packets fail, never truncate.
+Requested readable poll events are serviced immediately. OUT-only wakeups retain
+a 1-ms retry backoff because generic packet POLLOUT need not fit the queued
+frame. This does not change queue limits, packet validation or failure handling.
 Default duration is10000 **machine-local CLOCK_MONOTONIC** milliseconds; use a
 generous `--duration-ms` and host supervision for guest sessions until calibrated. SIGINT/TERM terminates; pending local queue
 counts are reported/discarded, not falsely declared delivered. No reset occurs.

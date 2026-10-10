@@ -14,9 +14,20 @@ SRC=${1:-${LINUX_SRC:-/tmp/mx/linux}}
 OUT=${2:-/tmp/mx/linux-build}
 HERE=$(cd "$(dirname "$0")" && pwd)
 CROSS=${CROSS_COMPILE:-riscv64-linux-gnu-}
-mkdir -p "$OUT"
 SRC=$(realpath "$SRC")
-OUT=$(realpath "$OUT")
+OUT=$(realpath -m "$OUT")
+if [[ "$SRC" == /tmp/mx/repro || "$SRC" == /tmp/mx/repro/* ||
+      "$OUT" == /tmp/mx/repro || "$OUT" == /tmp/mx/repro/* ]]; then
+    echo "Refusing to modify the saved /tmp/mx/repro baseline." >&2
+    exit 1
+fi
+mkdir -p "$OUT"
+# Stable image metadata; callers may override to match another recorded build.
+export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-mxpacket}
+export KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-offline}
+export KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-"2026-10-09 00:00:00 UTC"}
+export KBUILD_BUILD_VERSION=${KBUILD_BUILD_VERSION:-1}
+python3 "$HERE/install-packet-overlay.py" "$SRC" "$OUT"
 
 for name in plic-keep-priorities errata; do
     patchfile="$HERE/linux-etsoc1-$name.patch"
@@ -29,11 +40,11 @@ for name in plic-keep-priorities errata; do
 done
 
 make -C "$SRC" O="$OUT" ARCH=riscv CROSS_COMPILE="$CROSS" defconfig > /dev/null
-KCONFIG_CONFIG="$OUT/.config" "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$HERE/etsoc1-maxion.config" > "$OUT/merge.log"
+KCONFIG_CONFIG="$OUT/.config" "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$HERE/etsoc1-maxion.config" "$HERE/etsoc1-maxion-packet.config" > "$OUT/merge.log"
 make -C "$SRC" O="$OUT" ARCH=riscv CROSS_COMPILE="$CROSS" olddefconfig > /dev/null
 # Fail if Kconfig changed a requested setting. Disabled symbols may disappear
 # entirely when their parent menu is disabled.
-python3 - "$HERE/etsoc1-maxion.config" "$OUT/.config" <<'PY'
+python3 - "$OUT/.config" "$HERE/etsoc1-maxion.config" "$HERE/etsoc1-maxion-packet.config" <<'PY'
 import re
 import sys
 def config(path):
@@ -46,9 +57,12 @@ def config(path):
         elif disabled:
             result[disabled[1]] = "n"
     return result
-actual = config(sys.argv[2])
+actual = config(sys.argv[1])
+requested = {}
+for fragment in sys.argv[2:]:
+    requested.update(config(fragment))
 errors = [f"{key}: wanted {value}, got {actual.get(key, 'unset')}"
-          for key, value in config(sys.argv[1]).items()
+          for key, value in requested.items()
           if actual.get(key, "n") != value]
 if errors:
     sys.exit("\n".join(errors))

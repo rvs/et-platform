@@ -47,10 +47,13 @@ initramfs-inputs: riscv64
 	sha256sum $(OUT)/riscv64/mxpctl $(OUT)/riscv64/mxp-tun > $(OUT)/initramfs-inputs.sha256
 
 # Explicit opt-in only: never added to all, initramfs inputs or live execution.
-QUAL_PROGRAMS := mxp-api-check mxp-iptest
+QUAL_PROGRAMS := mxp-api-check mxp-iptest mxp-bandwidth
 QUAL_HEADERS := $(wildcard $(ROOT)/et-common-libs/include/transports/mxpacket/*.h)
 .PHONY: hardware-tools qualification-test qualification-test-sanitize
 hardware-tools: $(addprefix $(OUT)/qualification/x86_64-static/,$(QUAL_PROGRAMS)) $(addprefix $(OUT)/qualification/riscv64/,$(QUAL_PROGRAMS))
+# Retain the frozen benchmark's additional strict warnings, without changing
+# existing helper flags. Shared includes and all artifacts use ROOT/OUT above.
+$(addsuffix /mxp-bandwidth,$(addprefix $(OUT)/qualification/,x86_64-static riscv64 x86_64 sanitize)): WARN += -Wpedantic
 $(OUT)/qualification/x86_64-static/%: qualification/%.c $(QUAL_HEADERS)
 	mkdir -p $(@D)
 	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -static $< -o $@
@@ -69,9 +72,19 @@ $(OUT)/qualification/x86_64/mock: qualification/offline-tests/mock.c qualificati
 $(OUT)/qualification/sanitize/mock: qualification/offline-tests/mock.c qualification/mxp-api-check.c $(QUAL_HEADERS)
 	mkdir -p $(@D)
 	$(HOST_CC) $(CPPFLAGS) -O1 -g $(WARN) -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie $< -o $@
-qualification-test: $(addprefix $(OUT)/qualification/x86_64/,$(QUAL_PROGRAMS)) $(OUT)/qualification/x86_64/mock
+# TEST_ONLY lives solely in this separate translation unit/binary; never add
+# these models to hardware-tools, all or initramfs-inputs.
+$(OUT)/qualification/x86_64/test-bandwidth: qualification/test-bandwidth.c qualification/mxp-bandwidth.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Wpedantic -pthread $< -o $@
+$(OUT)/qualification/sanitize/test-bandwidth: qualification/test-bandwidth.c qualification/mxp-bandwidth.c $(QUAL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) $(CPPFLAGS) -O1 -g $(WARN) -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie -pthread $< -o $@
+qualification-test: $(addprefix $(OUT)/qualification/x86_64/,$(QUAL_PROGRAMS)) $(OUT)/qualification/x86_64/mock $(OUT)/qualification/x86_64/test-bandwidth
 	python3 -B qualification/offline-tests/run.py --mock $(OUT)/qualification/x86_64/mock --prod $(OUT)/qualification/x86_64/mxp-api-check
 	$(OUT)/qualification/x86_64/mxp-iptest --selftest
-qualification-test-sanitize: $(addprefix $(OUT)/qualification/sanitize/,$(QUAL_PROGRAMS)) $(OUT)/qualification/sanitize/mock
+	$(OUT)/qualification/x86_64/test-bandwidth
+qualification-test-sanitize: $(addprefix $(OUT)/qualification/sanitize/,$(QUAL_PROGRAMS)) $(OUT)/qualification/sanitize/mock $(OUT)/qualification/sanitize/test-bandwidth
 	python3 -B qualification/offline-tests/run.py --mock $(OUT)/qualification/sanitize/mock --prod $(OUT)/qualification/sanitize/mxp-api-check
 	$(OUT)/qualification/sanitize/mxp-iptest --selftest
+	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 $(OUT)/qualification/sanitize/test-bandwidth

@@ -225,6 +225,16 @@ worker. The polling interval uses existing Linux jiffies and is **not a wall
 clock guarantee** while the legacy DT clock calibration is unresolved. No
 liveness timeout silently interprets that clock as calibrated.
 
+Read/poll can also fetch **at most one** pending record into an empty local
+FIFO after fresh successful validation, without waiting for that worker.
+The RX hint is not validation: the unchanged core repeats all generation,
+header, CRC/padding and completion checks. Short or failed userspace reads
+retain the prefetched packet. An unstable snapshot returns EAGAIN rather than
+delivering/dequeuing from cached state, including after usercopy.
+Only committed demand RX or existing terminal transitions notify waiters;
+failed transient demand attempts must not self-wake poll into a retry loop.
+The periodic worker, eight-slot limit and stop/cancellation paths are unchanged.
+
 All page accesses are aligned32-bit `readl`/`writel`, with full `mb()` and safe
 same-page immutable-magic readback at the shared core's completion boundaries.
 No memcpy to MMIO, byte/64-bit page transactions, DMA allocation, peer atomic,

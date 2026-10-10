@@ -21,11 +21,19 @@
 #include <asm/timex.h>
 #include "core.h"
 #include "discovery.h"
+#include "netdev.h"
 #include "uapi.h"
 
 #define MXP_RX_SLOTS 8
 #define MXP_POLL_MS 2
 #define MXP_PHYS_BASE ET_PACKET_CAP_DEVICE_BASE
+
+static bool netdev;
+module_param(netdev, bool, 0444);
+MODULE_PARM_DESC(netdev, "Use native IP netdev instead of raw packet data fd");
+static unsigned int poll_us = MXP_NET_POLL_US_DEFAULT;
+module_param(poll_us, uint, 0444);
+MODULE_PARM_DESC(poll_us, "Native transport poll interval in microseconds (50..10000)");
 
 struct mxp_local_packet {
 	u32 length;
@@ -43,11 +51,12 @@ struct mxp_device {
 	struct delayed_work worker;
 	void __iomem *page;
 	struct mxp core;
+	struct mxp_net *net;
 	struct mxp_status status;
 	struct mxp_id firmware;
 	struct mxp_local_packet rx[MXP_RX_SLOTS];
 	u32 rx_head, rx_count, progress;
-	bool owner, stopping, fault, up, attached;
+	bool owner, stopping, fault, up, attached, native;
 	int error, stop_error;
 };
 
@@ -146,6 +155,76 @@ static int mxp_validate(struct mxp_device *d)
 	return result;
 }
 
+/* Shared native pump callbacks run with io_lock held. Deferred entropy and
+ * trusted firmware matching are the same attach gates as the raw worker.
+ * Neither control-fd polling nor a raw worker pumps the native transport.
+ */
+static int guest_net_service(void *cookie)
+{
+	struct mxp_device *d = cookie;
+	struct mxp_id boot;
+	int result;
+
+	if (d->stopping)
+		return d->stop_error;
+	if (d->fault)
+		return d->error;
+	if (!d->attached) {
+		if (!rng_is_initialized())
+			return -EAGAIN;
+		get_random_bytes(&boot, sizeof(boot));
+		if (!(boot.word[0] | boot.word[1] | boot.word[2] | boot.word[3]))
+			return -EAGAIN;
+		result = mxp_attach(&d->core, &mxp_mmio_ops, d, MXP_GUEST, &boot);
+		if (result == MXP_AGAIN)
+			return -EAGAIN;
+		mxp_get_status(&d->core, &d->status);
+		if (result != MXP_OK ||
+		    memcmp(&d->status.firmware_id, &d->firmware, sizeof(d->firmware))) {
+			/* Attach is read-only. Never publish into an untrusted page. */
+			if (result == MXP_OK)
+				d->status.fault_reason = MXP_FAULT_IDENTITY;
+			mxp_set_fault(d, -EIO);
+			return d->error;
+		}
+		d->attached = true;
+	}
+	result = mxp_validate(d);
+	if (d->fault)
+		return d->error;
+	return result == MXP_OK && d->up ? 0 : -EAGAIN;
+}
+
+static void guest_net_result(void *cookie, int result)
+{
+	struct mxp_device *d = cookie;
+
+	if (d->stopping || d->fault)
+		return;
+	mxp_refresh(d);
+	if (result != MXP_OK && result != MXP_AGAIN && result != MXP_NOT_UP)
+		mxp_set_fault(d, -EIO);
+	/* No raw work scheduling or FIFO: the helper owns native RX/TX. */
+}
+
+static const struct mxp_net_ops guest_net_ops = {
+	.service = guest_net_service,
+	.result = guest_net_result,
+};
+
+/* Native raw operations must reject before length checks or usercopy. Cached
+ * terminal errors take precedence; this gate itself never performs MMIO.
+ */
+static int mxp_native_raw_error(struct mxp_device *d)
+{
+	int result;
+
+	mutex_lock(&d->io_lock);
+	result = d->stopping ? d->stop_error : d->fault ? d->error : -EBUSY;
+	mutex_unlock(&d->io_lock);
+	return result;
+}
+
 /* io_lock held, immediately after fresh validation. A successful RX hint only
  * permits one recv into an EMPTY FIFO; recv still freshly validates generation,
  * header, CRC and copy-before-credit. No loop/kick: periodic worker unchanged.
@@ -188,7 +267,7 @@ static void mxp_worker(struct work_struct *work)
 	int result;
 
 	mutex_lock(&d->io_lock);
-	if (d->stopping || d->fault)
+	if (d->native || d->stopping || d->fault)
 		goto unlock;
 	if (!d->attached) {
 		/* Do not stall Linux boot waiting for entropy, nor invent predictable
@@ -292,6 +371,8 @@ static ssize_t mxp_read(struct file *file, char __user *buf, size_t count, loff_
 	u32 length;
 	ssize_t result;
 
+	if (d->native)
+		return mxp_native_raw_error(d);
 	if (!count)
 		return -EINVAL;
 	if (mutex_lock_interruptible(&d->read_lock))
@@ -366,6 +447,8 @@ static ssize_t mxp_write(struct file *file, const char __user *buf, size_t count
 	ssize_t result;
 	int sent, terminal;
 
+	if (d->native)
+		return mxp_native_raw_error(d);
 	if (count < MXP_MIN_PAYLOAD)
 		return -EINVAL;
 	if (count > MXP_MAX_PAYLOAD)
@@ -429,6 +512,12 @@ static __poll_t mxp_poll(struct file *file, poll_table *wait)
 
 	poll_wait(file, &d->wait, wait);
 	mutex_lock(&d->io_lock);
+	if (d->native) {
+		/* Native pump owns fresh validation; control poll is terminal only. */
+		if (d->stopping || d->fault)
+			result = EPOLLERR | EPOLLHUP;
+		goto unlock;
+	}
 	live = mxp_validate(d);
 	live = mxp_demand_rx(d, live);
 	if (d->stopping || d->fault)
@@ -440,6 +529,7 @@ static __poll_t mxp_poll(struct file *file, poll_table *wait)
 		if (d->status.tx_free >= ALIGN(MXP_HEADER_BYTES + MXP_MIN_PAYLOAD, 4))
 			result |= EPOLLOUT | EPOLLWRNORM;
 	}
+unlock:
 	mutex_unlock(&d->io_lock);
 	return result;
 }
@@ -458,9 +548,11 @@ static void mxp_stop_device(struct mxp_device *d, int error)
 		d->stop_error = error;
 		d->up = false;
 		d->rx_count = 0; /* discard local pending RX, no delivery promise */
-		if (d->attached) {
+		if (d->attached && !d->fault) {
 			/* Shared core checks generation/revocation before publication;
 			 * every publication drains. Never reset any page/index.
+			 * A frontend-only fault may leave core cached UP: the fault
+			 * fence still forbids even shutdown MMIO. Retain diagnostics.
 			 */
 			mxp_shutdown(&d->core);
 			mxp_get_status(&d->core, &d->status);
@@ -474,8 +566,20 @@ static void mxp_stop_device(struct mxp_device *d, int error)
 	}
 	wake_up_interruptible(&d->wait);
 	mutex_unlock(&d->io_lock);
-	/* Worker takes io_lock; cancellation MUST be after that lock is dropped. */
+	/* Both pumps take io_lock; cancellation/join MUST follow its release. */
 	cancel_delayed_work_sync(&d->worker);
+	mxp_net_stop(d->net);
+	mutex_unlock(&d->stop_lock);
+}
+
+/* Serialize pointer retirement with repeated control-FD QUIESCE. Native
+ * callbacks never take stop_lock; unregister/destroy must not hold io_lock.
+ */
+static void mxp_destroy_net(struct mxp_device *d)
+{
+	mutex_lock(&d->stop_lock);
+	mxp_net_destroy(d->net);
+	d->net = NULL;
 	mutex_unlock(&d->stop_lock);
 }
 
@@ -513,7 +617,7 @@ static long mxp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	info.fault_reason = status.fault_reason;
 	if (d->stopping || d->fault)
 		info.ready = MXP_READY_ERROR | MXP_READY_HUP;
-	else if (d->up) {
+	else if (!d->native && d->up) {
 		if (d->rx_count)
 			info.ready |= MXP_READY_READ;
 		if (status.tx_free >= ALIGN(MXP_HEADER_BYTES + MXP_MIN_PAYLOAD, 4))
@@ -598,6 +702,9 @@ static int mxp_probe(struct platform_device *pdev)
 	if (result)
 		return dev_err_probe(&pdev->dev, result,
 			"PC-MX disabled: missing/invalid trusted firmware bootstrap\n");
+	if (netdev && (poll_us < MXP_NET_POLL_US_MIN ||
+		       poll_us > MXP_NET_POLL_US_MAX))
+		return -EINVAL;
 	d = kzalloc(sizeof(*d), GFP_KERNEL);
 	if (!d)
 		return -ENOMEM;
@@ -609,6 +716,7 @@ static int mxp_probe(struct platform_device *pdev)
 	init_waitqueue_head(&d->wait);
 	INIT_DELAYED_WORK(&d->worker, mxp_worker);
 	d->firmware = firmware;
+	d->native = netdev;
 	d->status.firmware_id = firmware;
 	/* request_mem_region ownership + uncached device mapping; no DMA. */
 	d->page = devm_platform_ioremap_resource(pdev, 0);
@@ -622,11 +730,25 @@ static int mxp_probe(struct platform_device *pdev)
 	d->misc.fops = &mxp_fops;
 	d->misc.mode = 0600;
 	d->misc.parent = &pdev->dev;
+	if (d->native) {
+		d->net = mxp_net_create(&pdev->dev, "mxp%d", &d->io_lock,
+				       &d->core, &guest_net_ops, d, poll_us);
+		if (IS_ERR(d->net)) {
+			result = PTR_ERR(d->net);
+			d->net = NULL;
+			goto free;
+		}
+	}
+	/* Helper pointer assigned before control-FD publication. */
 	result = misc_register(&d->misc);
-	if (result)
+	if (result) {
+		mxp_stop_device(d, -ENODEV);
+		mxp_destroy_net(d);
 		goto free;
+	}
 	platform_set_drvdata(pdev, d);
-	schedule_delayed_work(&d->worker, 0);
+	if (!d->native)
+		schedule_delayed_work(&d->worker, 0);
 	return 0;
 free:
 	kref_put(&d->ref, mxp_free);
@@ -646,6 +768,7 @@ static void mxp_remove(struct platform_device *pdev)
 
 	mxp_stop(pdev);
 	misc_deregister(&d->misc);
+	mxp_destroy_net(d);
 	/* Open fds retain local object; all MMIO calls fenced before devm unmaps. */
 	kref_put(&d->ref, mxp_free);
 }

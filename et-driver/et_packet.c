@@ -3,6 +3,7 @@
 #include <linux/capability.h>
 #include <linux/compat.h>
 #include <linux/crc32.h>
+#include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/io.h>
 #include <linux/kref.h>
@@ -18,6 +19,7 @@
 #include "et_pci_dev.h"
 #include "et_packet_discovery.h"
 #include "transports/mxpacket/core.h"
+#include "transports/mxpacket/netdev.h"
 #include "transports/mxpacket/uapi.h"
 
 #define ET_PACKET_RX_SLOTS 8
@@ -26,6 +28,13 @@
 static bool mx_packet;
 module_param(mx_packet, bool, 0400);
 MODULE_PARM_DESC(mx_packet, "Enable experimental PC-MX packet endpoint (default off; safe firmware capability required)");
+
+static bool mx_packet_netdev;
+module_param(mx_packet_netdev, bool, 0400);
+MODULE_PARM_DESC(mx_packet_netdev, "Use experimental native IP netdev instead of raw packet I/O (requires mx_packet=1)");
+static unsigned int mx_packet_poll_us = MXP_NET_POLL_US_DEFAULT;
+module_param(mx_packet_poll_us, uint, 0400);
+MODULE_PARM_DESC(mx_packet_poll_us, "Native packet polling interval in microseconds (50..10000, default 250)");
 
 struct et_packet_frame {
 	u32 len;
@@ -45,6 +54,8 @@ struct et_packet {
 	struct delayed_work work;
 	void __iomem *io;
 	struct mxp core;
+	struct mxp_net *net;
+	bool net_mode; /* fixed before publishing the control misc device */
 	bool registered;
 	bool opened;
 	bool stopped;
@@ -161,6 +172,54 @@ static int et_packet_check_live(struct et_packet *p)
 	return result;
 }
 
+/* Shared native pump calls both hooks holding lock. It is the only packet
+ * producer/consumer in this mode; these hooks never run the raw worker.
+ */
+static int et_packet_net_service(void *cookie)
+{
+	struct et_packet *p = cookie;
+	int result = et_packet_check_live(p);
+
+	if (p->error || p->stopped)
+		return p->error ? p->error : -ENODEV;
+	if (result == MXP_OK && p->up)
+		return 0;
+	if (result == MXP_AGAIN || result == MXP_NOT_UP || result == MXP_OK)
+		return -EAGAIN;
+	et_packet_fail(p, -EIO);
+	return p->error;
+}
+
+static void et_packet_net_result(void *cookie, int result)
+{
+	struct et_packet *p = cookie;
+
+	et_packet_refresh(p);
+	if (result != MXP_OK && result != MXP_AGAIN && result != MXP_NOT_UP)
+		et_packet_fail(p, -EIO);
+	if (result == MXP_AGAIN)
+		p->tx_free = 0;
+}
+
+static const struct mxp_net_ops et_packet_net_ops = {
+	.service = et_packet_net_service,
+	.result = et_packet_net_result,
+};
+
+/* Native file descriptors are control-only. Check cached terminal flags before
+ * EBUSY, even for zero/oversize I/O. No MMIO, copy or demand-prefetch here;
+ * the native pump diagnoses new faults and wakes the control waiters.
+ */
+static int et_packet_native_io(struct et_packet *p)
+{
+	int ret;
+
+	mutex_lock(&p->lock);
+	ret = p->error ? p->error : p->stopped ? -ENODEV : -EBUSY;
+	mutex_unlock(&p->lock);
+	return ret;
+}
+
 /* Under lock, after fresh service. The RX hint is not validation: recv repeats
  * the core's generation/header/CRC checks and copy-before-credit publication.
  * Demand does at most one record, only into an empty FIFO; no drain loop or
@@ -201,7 +260,7 @@ static void et_packet_progress(struct work_struct *work)
 	int result;
 
 	mutex_lock(&p->lock);
-	if (p->stopped || p->error)
+	if (p->net_mode || p->stopped || p->error)
 		goto out;
 	result = et_packet_check_live(p);
 	/* RX and credit service are independent of TX fullness and file opens. */
@@ -276,6 +335,8 @@ static ssize_t et_packet_read(struct file *file, char __user *buf, size_t count,
 	u32 len;
 	int ret;
 
+	if (p->net_mode)
+		return et_packet_native_io(p);
 	if (!count)
 		return -EINVAL;
 	ret = mutex_lock_interruptible(&p->read_lock);
@@ -351,6 +412,8 @@ static ssize_t et_packet_write(struct file *file, const char __user *buf,
 	struct et_packet *p = file->private_data;
 	int ret;
 
+	if (p->net_mode)
+		return et_packet_native_io(p);
 	if (!count)
 		return -EINVAL;
 	if (count > MXP_MAX_PAYLOAD)
@@ -402,6 +465,14 @@ static __poll_t et_packet_poll(struct file *file, poll_table *wait)
 
 	poll_wait(file, &p->wait, wait);
 	mutex_lock(&p->lock);
+	if (p->net_mode) {
+		/* Cached terminal notification only. The native pump supplies
+		 * fresh validation and fault wakeups; polling never touches MMIO.
+		 */
+		mask = (p->error || p->stopped) ? EPOLLERR | EPOLLHUP : 0;
+		mutex_unlock(&p->lock);
+		return mask;
+	}
 	result = et_packet_check_live(p);
 	result = et_packet_demand_rx(p, result);
 	if (p->error || p->stopped)
@@ -450,7 +521,7 @@ static long et_packet_ioctl(struct file *file, unsigned int cmd, unsigned long a
 	info.fault_reason = status.fault_reason;
 	if (p->error || p->stopped)
 		info.ready = MXP_READY_ERROR | MXP_READY_HUP;
-	else {
+	else if (!p->net_mode) {
 		if (p->rx_count)
 			info.ready |= MXP_READY_READ;
 		if (p->up && p->tx_free >= MXP_HEADER_BYTES + 4)
@@ -515,6 +586,7 @@ static void et_packet_stop_object(struct et_packet *p, bool quiesce)
 	 * AER/remove passes false: no potentially dead MMIO. Live QUIESCE has
 	 * already drained its final publication, or preserved a terminal fault.
 	 */
+	mxp_net_stop(p->net);
 	cancel_delayed_work_sync(&p->work);
 	mutex_lock(&p->lock);
 	if (p->io) {
@@ -522,6 +594,20 @@ static void et_packet_stop_object(struct et_packet *p, bool quiesce)
 		p->io = NULL;
 	}
 	mutex_unlock(&p->lock);
+	mutex_unlock(&p->stop_lock);
+}
+
+/* stop_lock, not io_lock, serializes unregister against control-fd QUIESCE.
+ * Destroy before dropping the device reference, including when an fd survives.
+ */
+static void et_packet_destroy_net(struct et_packet *p)
+{
+	struct mxp_net *net;
+
+	mutex_lock(&p->stop_lock);
+	net = p->net;
+	p->net = NULL;
+	mxp_net_destroy(net);
 	mutex_unlock(&p->stop_lock);
 }
 
@@ -552,6 +638,7 @@ void et_packet_remove(struct et_pci_dev *et_dev)
 	p = et_dev->packet;
 	if (p) {
 		et_packet_stop_object(p, false);
+		et_packet_destroy_net(p);
 		if (p->registered)
 			misc_deregister(&p->misc);
 		et_dev->packet = NULL;
@@ -652,6 +739,12 @@ static void et_packet_start_locked(struct et_pci_dev *et_dev)
 
 	if (!mx_packet || et_dev->packet)
 		return;
+	if (mx_packet_netdev &&
+	    (mx_packet_poll_us < MXP_NET_POLL_US_MIN ||
+	     mx_packet_poll_us > MXP_NET_POLL_US_MAX)) {
+		ret = -EINVAL;
+		goto warn;
+	}
 	/* Mapping after ordinary PCI/MSI + management startup avoids the firmware
 	 * link-enable dependency. Require ops discovery too, including DMA/P2P
 	 * coverage, even if no userspace operations client is open.
@@ -710,6 +803,7 @@ static void et_packet_start_locked(struct et_pci_dev *et_dev)
 		goto warn;
 	}
 	kref_init(&p->ref);
+	p->net_mode = mx_packet_netdev;
 	p->pdev = pci_dev_get(et_dev->pdev);
 	mutex_init(&p->lock);
 	mutex_init(&p->stop_lock);
@@ -758,6 +852,16 @@ static void et_packet_start_locked(struct et_pci_dev *et_dev)
 	ret = et_packet_result(mxp_attach(&p->core, &et_packet_io_ops, p, MXP_HOST, &nonce));
 	if (ret)
 		goto unmap;
+	/* Native helper must exist before misc_register can expose QUIESCE. */
+	if (p->net_mode) {
+		p->net = mxp_net_create(&et_dev->pdev->dev, "etmx%d", &p->lock,
+				      &p->core, &et_packet_net_ops, p, mx_packet_poll_us);
+		if (IS_ERR(p->net)) {
+			ret = PTR_ERR(p->net);
+			p->net = NULL;
+			goto stop_attached;
+		}
+	}
 	snprintf(p->name, sizeof(p->name), "et%u_mx_packet", et_dev->devnum);
 	p->misc.minor = MISC_DYNAMIC_MINOR;
 	p->misc.name = p->name;
@@ -767,14 +871,18 @@ static void et_packet_start_locked(struct et_pci_dev *et_dev)
 	ret = misc_register(&p->misc);
 	if (ret) {
 		/* We already own an offer. Stop it, never reset it for another try. */
-		mxp_shutdown(&p->core);
-		goto unmap;
+		goto stop_attached;
 	}
 	p->registered = true;
 	et_dev->packet = p;
-	schedule_delayed_work(&p->work, 0);
+	if (!p->net_mode)
+		schedule_delayed_work(&p->work, 0);
 	dev_info(&et_dev->pdev->dev, "MX packet endpoint %s enabled; cold-reset recovery only\n", p->name);
 	return;
+stop_attached:
+	et_packet_stop_object(p, true);
+	et_packet_destroy_net(p);
+	goto free_packet;
 unmap:
 	iounmap(p->io);
 free_packet:

@@ -10,6 +10,9 @@ for name in capability delay fs io kref miscdevice module mutex of platform_devi
     printf '#include "kernel-shim.h"\n' > "$OUT/include/linux/$name.h"
 done
 printf '#include "kernel-shim.h"\n' > "$OUT/include/asm/timex.h"
+# Deliberately stub only the native helper API; real shared core remains linked.
+# Parent-owned tests exercise the actual netdev thread/queue/kernel integration.
+printf '#include "netdev-shim.h"\n' > "$OUT/include/netdev.h"
 ${CC:-cc} -std=gnu11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
     -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -pthread \
     -I"$OUT/include" -I"$HERE/tests" -I"$HERE/packet-driver" \

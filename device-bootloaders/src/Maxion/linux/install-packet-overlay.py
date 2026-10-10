@@ -22,7 +22,7 @@ dest.mkdir(exist_ok=True)
 files = {p.name: p for p in (here / 'packet-driver').iterdir() if p.is_file()}
 # The shared core is copied verbatim, NOT reimplemented inside the kernel overlay.
 shared = repo / 'et-common-libs'
-for name in ('abi.h', 'api.h', 'core.h', 'uapi.h', 'discovery.h'):
+for name in ('abi.h', 'api.h', 'core.h', 'uapi.h', 'discovery.h', 'netdev.h'):
     relative = f'include/transports/mxpacket/{name}'
     p = shared / relative
     if not p.is_file():

@@ -49,6 +49,9 @@ static void init_page(void)
     before_frontend_recv=NULL; frontend_recvs=0;
     mock_schedules=0; mock_last_delay=0;
     mock_copy_prefix=0;
+    mock_misc_error=0; mock_misc_register_probe=NULL;
+    mock_net_create_error=0; mock_net_create_probe=NULL;
+    mock_net_stop_probe=mock_net_destroy_probe=NULL;
     for(unsigned int i=0;i<4;i++) mock_fw_id[i]=i+1;
 }
 static struct mxp_device *dev(struct fixture *f) { return f->device.data; }
@@ -869,6 +872,313 @@ static void test_registered_poll_terminal_and_not_up(void)
 	puts("registered poll: CRC/revocation/peer-fault and recv NOT_UP terminal wakes preserved; negotiating NOT_UP has no demand self-wake PASS");
 }
 
+/* Native integration uses the helper API shim but real frontend/core/MMIO.
+ * Invoke callbacks under the exact helper lock contract; no native Linux stack
+ * or helper scheduler/queue behavior is inferred from these tests.
+ */
+static int native_tick(struct fixture *f)
+{
+	struct mxp_net *n = dev(f)->net;
+	assert(n && n->cookie == dev(f) && n->core == &dev(f)->core);
+	mutex_lock(n->io_lock);
+	int result = n->ops->service(n->cookie);
+	mutex_unlock(n->io_lock);
+	return result;
+}
+static void native_up(struct fixture *f)
+{
+	netdev = true; probe(f);
+	assert(dev(f)->native && dev(f)->net && !dev(f)->worker.scheduled);
+	assert(mxp_attach(&f->host, &mxp_mmio_ops, dev(f), MXP_HOST, &host_id) == MXP_OK);
+	assert(native_tick(f) == -EAGAIN);
+	int result = mxp_service(&f->host);
+	assert(result == MXP_NOT_UP || result == MXP_OK);
+	assert(native_tick(f) == 0);
+	assert(mxp_service(&f->host) == MXP_OK);
+	assert(native_tick(f) == 0 && dev(f)->up);
+}
+static void assert_native_stop_locks(void *cookie)
+{
+	struct mxp_device *d = cookie;
+	cancellation_io_unlocked(cookie);
+	assert(pthread_mutex_trylock(&d->stop_lock.value) == EBUSY);
+}
+static void test_frontend_only_fault_teardown_fence(void)
+{
+	for (unsigned native = 0; native < 2; native++) {
+		struct fixture f; struct mxp_status before, after;
+		struct mxp_diag diag_before, diag_after; struct mxp_info info;
+		u8 packet[37] = {0};
+		netdev = native != 0;
+		if (native) native_up(&f);
+		else up(&f);
+		struct mxp_device *d = dev(&f);
+		mutex_lock(&d->io_lock);
+		mxp_get_status(&d->core, &before);
+		mxp_get_diag(&d->core, &diag_before);
+		assert(d->attached && d->up && before.local_state == MXP_STATE_UP &&
+		       before.peer_state == MXP_STATE_UP);
+		if (native) guest_net_result(d, MXP_INVALID);
+		else mxp_set_fault(d, -EIO);
+		assert(d->fault && d->error == -EIO && !d->up);
+		mxp_get_status(&d->core, &after);
+		assert(!memcmp(&before, &after, sizeof(before)));
+		struct mxp_status frontend_before = d->status;
+		mutex_unlock(&d->io_lock);
+		unsigned reads = mock_reads, writes = mock_writes;
+		unsigned stops = mock_net_stops, destroys = mock_net_destroys;
+		mock_unmapped = true; /* abort on every attempted fault-fenced MMIO */
+		assert(mxp_read(&f.file, (char *)packet, sizeof(packet), NULL) == -EIO);
+		assert(mxp_write(&f.file, (char *)packet, sizeof(packet), NULL) == -EIO);
+		if (native) {
+			assert(native_tick(&f) == -EIO);
+			mock_net_stop_probe = assert_native_stop_locks;
+		}
+		tick(&f);
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0);
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0);
+		assert(d->stopping && !d->worker.scheduled);
+		if (native) assert(d->net->stopped && mock_net_stops == stops + 2);
+		else assert(mock_net_stops == stops);
+		mxp_remove(&f.device);
+		assert(!d->net && mock_net_destroys == destroys + native);
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0);
+		assert(mxp_ioctl(&f.file, MXP_IOC_GET_INFO, (unsigned long)&info) == 0);
+		assert(info.ready == (MXP_READY_ERROR | MXP_READY_HUP));
+		assert(info.local_state == before.local_state &&
+		       info.peer_state == before.peer_state &&
+		       info.fault_reason == before.fault_reason);
+		mxp_get_status(&d->core, &after);
+		mxp_get_diag(&d->core, &diag_after);
+		assert(!memcmp(&before, &after, sizeof(before)));
+		assert(!memcmp(&frontend_before, &d->status, sizeof(frontend_before)));
+		assert(!memcmp(&diag_before, &diag_after, sizeof(diag_before)));
+		assert(mxp_read(&f.file, (char *)packet, sizeof(packet), NULL) == -ENODEV);
+		assert(mxp_write(&f.file, (char *)packet, sizeof(packet), NULL) == -ENODEV);
+		assert(mock_reads == reads && mock_writes == writes);
+		mxp_release(NULL, &f.file); mock_unmapped = false;
+	}
+	netdev = false;
+	puts("guest raw/native: frontend-only fault with core still UP fences repeated QUIESCE/remove MMIO, preserves cached diagnostics and stops helper PASS");
+}
+static void test_native_bootstrap_entropy_and_failures(void)
+{
+	struct fixture f;
+	netdev = true;
+	memset(&f, 0, sizeof(f)); init_page();
+	f.device.resource.start = MXP_PHYS_BASE;
+	f.device.resource.end = MXP_PHYS_BASE + MXP_PAGE_BYTES - 1;
+	mock_bootstrap = false;
+	unsigned creates = mock_net_creates, frees = mock_frees;
+	assert(mxp_probe(&f.device) == -ENODEV && mock_net_creates == creates);
+	assert(!mock_reads && !mock_writes);
+	mock_bootstrap = true; poll_us = MXP_NET_POLL_US_MIN - 1;
+	assert(mxp_probe(&f.device) == -EINVAL && mock_net_creates == creates);
+	poll_us = MXP_NET_POLL_US_MAX + 1;
+	assert(mxp_probe(&f.device) == -EINVAL && !mock_reads && !mock_writes);
+	poll_us = MXP_NET_POLL_US_DEFAULT;
+	mock_net_create_error = -EOPNOTSUPP;
+	assert(mxp_probe(&f.device) == -EOPNOTSUPP);
+	assert(mock_frees == frees + 1 && !mock_misc_registered);
+	assert(!mock_reads && !mock_writes && !mock_schedules);
+
+	probe(&f); mock_rng = false;
+	assert(native_tick(&f) == -EAGAIN && !dev(&f)->attached);
+	assert(!mock_reads && !mock_writes && !mock_schedules);
+	struct mxp_info info;
+	assert(mxp_ioctl(&f.file, MXP_IOC_GET_INFO, (unsigned long)&info) == 0);
+	assert(!info.ready && !mock_reads && !mock_writes);
+	mock_rng = true;
+	assert(native_tick(&f) == -EAGAIN && dev(&f)->attached && !mock_writes);
+	cleanup(&f);
+	probe(&f); dev(&f)->firmware.word[0] ^= 1;
+	assert(native_tick(&f) == -EIO && dev(&f)->fault && !dev(&f)->attached);
+	assert(!mock_writes && !mock_schedules);
+	unsigned reads = mock_reads;
+	assert(native_tick(&f) == -EIO && mock_reads == reads);
+	cleanup(&f); assert(!mock_writes);
+	probe(&f); mock_page[MXP_M_FW_FAULT / 4] = MXP_FAULT_FIRMWARE;
+	assert(native_tick(&f) == -EIO && !dev(&f)->attached);
+	cleanup(&f); assert(!mock_writes);
+	puts("native guest: trusted bootstrap, poll bounds/NET-disabled failure, deferred entropy and identity/revocation before publication PASS");
+}
+static void test_native_sole_pump_and_control(void)
+{
+	struct fixture f; struct mxp_info info; u8 packet[37] = {0}, out[1500]; mxp_u32 length;
+	poll_table waiter = {0};
+	native_up(&f);
+	assert(dev(&f)->net->poll_us == MXP_NET_POLL_US_DEFAULT);
+	struct file other = {.private_data = &dev(&f)->misc};
+	assert(mxp_open(NULL, &other) == -EBUSY);
+	mock_privileged = false; assert(mxp_open(NULL, &other) == -EPERM); mock_privileged = true;
+	assert(mxp_send(&f.host, packet, sizeof(packet)) == MXP_OK);
+	unsigned reads = mock_reads, writes = mock_writes, calls = frontend_recvs;
+	for (unsigned i = 0; i < 16; i++) {
+		assert(mxp_read(&f.file, NULL, 0, NULL) == -EBUSY);
+		assert(mxp_write(&f.file, NULL, 1501, NULL) == -EBUSY);
+		assert(mxp_poll(&f.file, &waiter) == 0);
+		assert(!atomic_load(&waiter.wakes) && mock_poll_schedule_timeout(&waiter));
+		tick(&f); /* even an artificially queued raw callback cannot pump */
+		assert(mxp_ioctl(&f.file, MXP_IOC_GET_INFO, (unsigned long)&info) == 0);
+		assert(!info.ready && info.role == MXP_GUEST);
+	}
+	assert(mock_reads == reads && mock_writes == writes && frontend_recvs == calls);
+	assert(!dev(&f)->rx_count && !mock_schedules);
+	mutex_lock(&dev(&f)->io_lock);
+	assert(guest_net_service(dev(&f)) == 0);
+	assert(mxp_recv(&dev(&f)->core, out, sizeof(out), &length) == MXP_OK && length == 37);
+	guest_net_result(dev(&f), MXP_OK);
+	assert(mxp_send(&dev(&f)->core, packet, 37) == MXP_OK);
+	guest_net_result(dev(&f), MXP_OK);
+	mutex_unlock(&dev(&f)->io_lock);
+	assert(!memcmp(packet, out, 37) && !dev(&f)->rx_count && !mock_schedules);
+	assert(mxp_recv(&f.host, out, sizeof(out), &length) == MXP_OK && length == 37);
+	assert(mxp_ioctl(&f.file, MXP_IOC_GET_INFO, (unsigned long)&info) == 0);
+	assert(!info.ready && info.tx_packets == 1 && info.rx_packets == 1);
+	assert(info.tx_bytes == 37 && info.rx_bytes == 37);
+	struct mxp_status before = dev(&f)->status;
+	mxp_release(NULL, &f.file); f.file.private_data = &dev(&f)->misc;
+	assert(mxp_open(NULL, &f.file) == 0);
+	assert(!memcmp(&before, &dev(&f)->status, sizeof(before)));
+	/* A stale UP snapshot does not authorize transport on fresh AGAIN. */
+	arm_unstable_snapshot(); assert(native_tick(&f) == -EAGAIN);
+	mock_read_value = NULL; assert(native_tick(&f) == 0);
+	mock_poll_unregister(&waiter);
+	mock_net_stop_probe = assert_native_stop_locks;
+	cleanup(&f);
+	puts("native guest: raw fd EBUSY before copy/size, exclusive control, terminal-only poll/info, zero raw worker/FIFO, real-core RX/TX counters and fresh AGAIN PASS");
+}
+static void test_native_terminal_and_after_stop_fences(void)
+{
+	for (unsigned event = 0; event < 5; event++) {
+		struct fixture f; poll_table waiter = {0};
+		native_up(&f);
+		int expected = event == 0 ? -EPIPE : -EIO;
+		if (event == 0) assert(mxp_shutdown(&f.host) == MXP_OK);
+		else if (event == 1) mock_page[MXP_M_FW_FAULT / 4] = MXP_FAULT_FIRMWARE;
+		else if (event == 2) mock_page[MXP_H_NONCE / 4] ^= 1;
+		else if (event == 3) {
+			/* Unexpected actual send/recv error is terminal even if core
+			 * cached status was not itself already faulted. */
+			mutex_lock(&dev(&f)->io_lock);
+			guest_net_result(dev(&f), MXP_INVALID);
+			mutex_unlock(&dev(&f)->io_lock);
+			assert(dev(&f)->fault && !dev(&f)->up);
+		} else {
+			u8 packet[37] = {0}, out[1500]; mxp_u32 length;
+			assert(mxp_send(&f.host, packet, 37) == MXP_OK);
+			mock_page[(MXP_H2G_BASE + MXP_HEADER_BYTES) / 4] ^= 1;
+			u32 tail = mock_page[MXP_G_RX_TAIL / 4];
+			mutex_lock(&dev(&f)->io_lock);
+			int result = mxp_recv(&dev(&f)->core, out, sizeof(out), &length);
+			assert(result == MXP_FAULTED);
+			guest_net_result(dev(&f), result);
+			mutex_unlock(&dev(&f)->io_lock);
+			assert(mock_page[MXP_G_RX_TAIL / 4] == tail);
+		}
+		poll_wait(&f.file, &dev(&f)->wait, &waiter);
+		assert(native_tick(&f) == expected);
+		if (event < 3)
+			assert(atomic_load(&waiter.wakes) && atomic_load(&waiter.triggered));
+		assert(mxp_poll(&f.file, &waiter) == (EPOLLERR | EPOLLHUP));
+		assert(mxp_read(&f.file, NULL, 0, NULL) == expected);
+		assert(mxp_write(&f.file, NULL, 1501, NULL) == expected);
+		unsigned reads = mock_reads, writes = mock_writes;
+		assert(native_tick(&f) == expected && mock_reads == reads && mock_writes == writes);
+		mock_poll_unregister(&waiter);
+		cleanup(&f);
+		if (event == 1) assert(mock_writes == writes);
+	}
+	for (unsigned attached = 0; attached < 2; attached++) {
+		struct fixture f; struct mxp_info info;
+		if (attached) native_up(&f);
+		else { probe(&f); mock_rng = false; assert(native_tick(&f) == -EAGAIN); }
+		mock_net_stop_probe = assert_native_stop_locks;
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0);
+		assert(dev(&f)->net->stopped && dev(&f)->stopping);
+		if (attached) assert(mock_page[MXP_G_STATE / 4] == MXP_STATE_QUIESCING);
+		else assert(!mock_reads && !mock_writes);
+		unsigned reads = mock_reads, writes = mock_writes, destroys = mock_net_destroys;
+		mock_unmapped = true; mock_rng = true;
+		assert(native_tick(&f) == -EPIPE);
+		tick(&f);
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0);
+		assert(mxp_read(&f.file, NULL, 0, NULL) == -EPIPE);
+		assert(mxp_write(&f.file, NULL, 1501, NULL) == -EPIPE);
+		assert(mxp_poll(&f.file, NULL) == (EPOLLERR | EPOLLHUP));
+		assert(mxp_ioctl(&f.file, MXP_IOC_GET_INFO, (unsigned long)&info) == 0);
+		assert(info.ready == (MXP_READY_ERROR | MXP_READY_HUP));
+		mxp_remove(&f.device);
+		assert(!dev(&f)->net && mock_net_destroys == destroys + 1);
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0);
+		assert(mxp_read(&f.file, NULL, 0, NULL) == -ENODEV);
+		mutex_lock(&dev(&f)->io_lock);
+		assert(guest_net_service(dev(&f)) == -ENODEV);
+		guest_net_result(dev(&f), MXP_OK); /* stale callback cannot revive */
+		mutex_unlock(&dev(&f)->io_lock);
+		assert(mock_reads == reads && mock_writes == writes && !mock_schedules);
+		mxp_release(NULL, &f.file); mock_unmapped = false;
+	}
+	puts("native guest: actual CRC/peer stop/identity/revocation and result error latch; entropy-deferred/attached QUIESCE, remove/fd lifetime, stale callbacks with every post-stop MMIO forbidden PASS");
+}
+static struct mxp_net *created_before_misc;
+static void before_misc_native_attach(struct mxp_net *n)
+{
+	assert(!mock_misc_registered);
+	created_before_misc = n;
+	mutex_lock(n->io_lock);
+	assert(n->ops->service(n->cookie) == -EAGAIN);
+	mutex_unlock(n->io_lock);
+}
+static void assert_net_pointer_before_misc(void)
+{
+	struct mxp_device *d = created_before_misc->cookie;
+	assert(d->native && d->attached && d->net == created_before_misc);
+}
+static void test_native_misc_failure_and_stop_serialization(void)
+{
+	struct fixture f;
+	memset(&f, 0, sizeof(f)); init_page();
+	f.device.resource.start = MXP_PHYS_BASE;
+	f.device.resource.end = MXP_PHYS_BASE + MXP_PAGE_BYTES - 1;
+	mock_misc_error = -ENOMEM; mock_net_create_probe = before_misc_native_attach;
+	mock_misc_register_probe = assert_net_pointer_before_misc;
+	mock_net_stop_probe = assert_native_stop_locks;
+	unsigned destroys = mock_net_destroys, frees = mock_frees;
+	assert(mxp_probe(&f.device) == -ENOMEM);
+	assert(mock_net_destroys == destroys + 1 && mock_frees == frees + 1);
+	assert(!mock_misc_registered && !mock_schedules);
+	assert(mock_page[MXP_G_STATE / 4] == MXP_STATE_QUIESCING);
+	created_before_misc = NULL;
+	for (unsigned destroy_gate = 0; destroy_gate < 2; destroy_gate++) {
+		pthread_t first, second;
+		struct stop_call a = {.f = &f, .done = false, .remove = destroy_gate != 0};
+		struct stop_call b = {.f = &f, .done = false, .remove = destroy_gate == 0};
+		native_up(&f);
+		atomic_store(&cancel_gate_entered, false); cancel_gate_release = false;
+		if (destroy_gate) mock_net_destroy_probe = held_cancellation;
+		else mock_net_stop_probe = held_cancellation;
+		assert(!pthread_create(&first, NULL, stop_thread, &a));
+		for (unsigned i = 0; i < 1000 && !atomic_load(&cancel_gate_entered); i++) usleep(1000);
+		assert(atomic_load(&cancel_gate_entered));
+		unsigned reads = mock_reads, writes = mock_writes;
+		mock_unmapped = true;
+		assert(!pthread_create(&second, NULL, stop_thread, &b));
+		usleep(20000);
+		assert(!atomic_load(&a.done) && !atomic_load(&b.done));
+		pthread_mutex_lock(&cancel_gate_lock); cancel_gate_release = true;
+		pthread_cond_broadcast(&cancel_gate_cond); pthread_mutex_unlock(&cancel_gate_lock);
+		assert(!pthread_join(first, NULL) && !pthread_join(second, NULL));
+		assert(!a.result && !b.result && !dev(&f)->net);
+		assert(mock_reads == reads && mock_writes == writes);
+		mock_net_stop_probe = mock_net_destroy_probe = NULL;
+		assert(mxp_ioctl(&f.file, MXP_IOC_QUIESCE, 0) == 0); /* retired pointer */
+		mxp_release(NULL, &f.file); mock_unmapped = false;
+	}
+	netdev = false;
+	puts("native guest: create-before-misc, registration-failure stop/unregister, concurrent stop/remove and destroy/QUIESCE pointer-retirement serialization PASS");
+}
+
 int main(void)
 {
     test_demand_read_poll_retention();
@@ -886,5 +1196,11 @@ int main(void)
     test_quiesce_before_attach_and_revoked_generation();
     test_quiesce_blocked_reader();
     test_quiesce_cancel_serializes_idempotent_stop_and_remove();
-    puts("actual guest frontend mock tests: PASS"); return 0;
+    puts("actual guest raw frontend regression tests: PASS");
+    test_native_bootstrap_entropy_and_failures();
+    test_native_sole_pump_and_control();
+    test_native_terminal_and_after_stop_fences();
+    test_native_misc_failure_and_stop_serialization();
+    test_frontend_only_fault_teardown_fence();
+    puts("actual guest frontend raw/native integration mock tests: PASS"); return 0;
 }

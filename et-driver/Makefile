@@ -68,9 +68,9 @@ MXP_HEADER_SOURCE ?= $(MODULE_DIR)/../et-common-libs/include/transports/mxpacket
 packet-headers:
 	@if test -f "$(MXP_HEADER_SOURCE)/core.h"; then \
 		mkdir -p "$(MODULE_DIR)/include/transports/mxpacket"; \
-		cp $(addprefix $(MXP_HEADER_SOURCE)/,abi.h api.h core.h discovery.h uapi.h) "$(MODULE_DIR)/include/transports/mxpacket/"; \
+		cp $(addprefix $(MXP_HEADER_SOURCE)/,abi.h api.h core.h discovery.h uapi.h netdev.h) "$(MODULE_DIR)/include/transports/mxpacket/"; \
 	else \
-		for header in abi.h api.h core.h discovery.h uapi.h; do \
+		for header in abi.h api.h core.h discovery.h uapi.h netdev.h; do \
 			test -f "$(MODULE_DIR)/include/transports/mxpacket/$$header" || { echo "Set MXP_HEADER_SOURCE to the shared mxpacket directory"; exit 1; }; \
 		done; \
 		echo "Using packaged mxpacket headers"; \

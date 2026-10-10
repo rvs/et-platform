@@ -4,6 +4,9 @@
 All implementation and documentation work in this repository belongs on
 **`maxion`**.
 
+Implementation progress and the uncompleted hardware gates are recorded in
+[MailboxPacketStatus.md](MailboxPacketStatus.md).
+
 The checkout has been switched to `maxion`. Only the two research-document
 commits were brought over from `thermals`: `c464e93` and `cd94a0b`. No thermal
 implementation changes were merged. The Maxion bring-up baseline remains

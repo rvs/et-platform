@@ -147,7 +147,7 @@ invariants, not PCIe/NoC visibility, timing, parity or atomicity on silicon.
   parity-before-read, disabled-region qualification/restoration, preserved
   legacy mappings, no premature discovery, unclaimed staging, late claims
   and propagated eviction failures. The final identity-source suite passes
-  1,153 MMIO, 312 lifecycle, 116 arm/identity and 82 integrated STOP assertions,
+  1,153 MMIO, 312 lifecycle, 146 arm/identity and 82 integrated STOP assertions,
   including disabled-Vault operation without mailbox crypto/DMA calls.
 - Userspace executable tests cover binary echo/sweep/bursts/files, bounded
   TUN pumping with socket substitutes, timer messages, invalid inputs,

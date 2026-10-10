@@ -8,8 +8,10 @@ The later [performance/integrity follow-up](MailboxPacketPerformance.md)
 also completed real-hardware comparisons, stress and safe handoff at
 13:52:56 PDT. It adds identical CRC32C table evaluation, one-record demand RX
 and opt-in adaptive TUN polling without changing the wire ABI or weakening
-validation, retention, ordering or shutdown guarantees. Larger storage,
-notifications and a native netdev remain separate work.
+validation, retention, ordering or shutdown guarantees. Larger storage and
+notifications remain separate work. The subsequent
+[native-netdev prototype](MailboxPacketNativeNetdev.md) is implemented opt-in
+on both endpoints and tested/built offline, **not deployed or hardware-qualified**.
 The [next-performance proposal](MailboxPacketPerformanceNext.md) ranks these
 larger changes and records an offline I/O-operation census; it is not an
 implementation, qualification result or authorization for hardware access.

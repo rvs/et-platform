@@ -7,7 +7,7 @@ CPPFLAGS += -I../../include
 CFLAGS ?= -O2 -g
 HEADERS := $(wildcard ../../include/transports/mxpacket/*.h)
 WARN = -std=c99 -Wall -Wextra -Werror -pedantic
-.PHONY: all test sanitize quick clean
+.PHONY: all test sanitize quick netdev clean
 all: $(OUT)/crc $(OUT)/test $(OUT)/concurrency
 $(OUT):
 	mkdir -p $(OUT)
@@ -30,6 +30,8 @@ test: $(OUT)/crc $(OUT)/test $(OUT)/concurrency
 quick: $(OUT)/crc $(OUT)/test
 	$(OUT)/crc
 	$(OUT)/test --quick
+netdev:
+	OUT="$(OUT)/netdev" CC="$(CC)" ./test-netdev.sh
 sanitize: $(OUT)/crc-sanitize $(OUT)/test-sanitize $(OUT)/concurrency-sanitize
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 $(OUT)/crc-sanitize
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 $(OUT)/test-sanitize

@@ -57,3 +57,29 @@ ASan+UBSan cover the full CRC, exhaustive and threaded suites, not a reduced sam
 Passing tests establish software invariants, NOT PCIe/NoC ordering or hardware
 atomicity. Real mapping, reset fencing, entropy and barrier/readback proof are
 still deployment gates.
+
+## Optional Linux native-network frontend
+
+`make OUT=/path/to/new-artifacts netdev` runs `test-netdev.sh`: optimized,
+ASan/UBSan and CONFIG_NET=n builds of the **actual** shared `netdev.h`, using
+the unchanged core and independent record model. It uses mock Linux APIs and
+never loads a module or accesses hardware.
+
+The 31 fixture groups exercise raw-IP envelopes, IPv4/IPv6, whole-MTU and odd
+lengths, nonlinear SKBs and checksum-helper dispatch, bounded/FIFO TX, untouched
+BUSY ownership, RX despite full TX, credit-only wakeup, administrative down/up,
+finite local TX expiry, allocation/backlog drops, stats, real core corruption/
+generation faults, terminal cleanup, construction failures and processing
+budgets. Controlled scheduling cuts execute the actual pump thread function
+and check enqueue/wait races, full-ring sleeping and explicit scheduler yields.
+
+Netpoll is explicitly disabled; no interrupt-recursion qualification is claimed.
+Generic stack software GSO/GRO bits are distinct from unsupported driver/
+hardware offloads. Linux-core backlog drops are not counted a second time.
+
+The scheduler and locks are deterministic mocks, **not concurrent Linux
+waitqueue/RTNL/BH testing or a real kthread join**. Checksum-helper mathematics,
+Linux fragment ownership, allocation and the network stack are mocked. The
+word-memory backend does not prove PCIe/NoC ordering, physical access safety or
+performance. Existing frontend tests separately cover real host/guest control
+and raw API integration with the shared helper API stubbed.

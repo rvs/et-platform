@@ -24,6 +24,7 @@ static jmp_buf hang_env;
 enum { NO_INPUT, VALID, INVALID_REQUEST, ZERO_NONCE, BAD_NONCE, WRONG_REPLY,
        REPLY_TIMEOUT, PRETYPED_REPLY, VALID_AFTER_STALE, INPUT_ERROR, LONG_REQUEST };
 static const char request[]="MXPACKET REQUEST 0123456789abcdeffedcba9876543210\r\n";
+static const char *request_override;
 static void feed(const char *s)
 {
     size_t n=strlen(s); assert(rx_tail+n<sizeof(rx)); memcpy(rx+rx_tail,s,n);rx_tail+=(unsigned)n;
@@ -42,7 +43,8 @@ int SERIAL_puts(uintptr_t port,const char *const text)
     if (strstr(text,"DEFAULT SKIP")) {
         ++prompt_count;
         switch(uart_mode) {
-        case VALID: case VALID_AFTER_STALE: case WRONG_REPLY: case REPLY_TIMEOUT: feed(request);break;
+        case VALID: case VALID_AFTER_STALE: case WRONG_REPLY: case REPLY_TIMEOUT:
+            feed(request_override ? request_override : request);break;
         case INVALID_REQUEST: feed("arm something else\r");break;
         case ZERO_NONCE: feed("MXPACKET REQUEST 00000000000000000000000000000000\r");break;
         case BAD_NONCE: feed("MXPACKET REQUEST 0123456789ABCDEF0123456789ABCDEF\r");break;
@@ -65,6 +67,33 @@ static void reset_arm(unsigned choice)
     reset_model(); arm_window_used=runtime_requested=0;memset(initialization_id,0,sizeof(initialization_id));
     uart_mode=choice; ms=rx_head=rx_tail=prompt_count=confirmation_count=chars_dropped=0;
     rx_error=hang_on_candidate=0;memset(rx,0,sizeof(rx));memset(last_reply,0,sizeof(last_reply));
+    request_override=NULL;
+}
+static void golden_encoding_tests(void)
+{
+    /* Test constants ONLY: live operators must use a NEW host-CSPRNG nonce.
+     * These vectors independently pin byte order, leading zeros, and bit31. */
+    static const struct { const char *token; uint32_t word[4]; } golden[] = {
+        {"00000000000000000000000000000001", {0,0,0,0x01000000u}},
+        {"00000000000000000000000000000080", {0,0,0,0x80000000u}},
+        {"80000000000000000000000000000000", {0x00000080u,0,0,0}},
+        {"ffffffffffffffffffffffffffffffff", {0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu}},
+        {"000102030405060708090a0b0c0d0e0f", {0x03020100u,0x07060504u,0x0b0a0908u,0x0f0e0d0cu}}
+    };
+    for(unsigned i=0;i<sizeof(golden)/sizeof(golden[0]);i++) {
+        char line[ARM_LINE_BYTES]; uint32_t id[4];
+        reset_arm(VALID);
+        snprintf(line,sizeof(line),"MXPACKET REQUEST %s\r",golden[i].token);
+        request_override=line;
+        TEST(Maxion_Packet_Request_Arm()==1);
+        TEST(Maxion_Packet_Get_Initialization_ID(id)==0 && !memcmp(id,golden[i].word,sizeof(id)));
+        disabled_vault=1;config_error=rng_error=-1;
+        TEST(Maxion_Packet_Init()==0 && !rng_calls && !rng_config_calls && !cache_calls);
+        TEST(!memcmp(&page[MXP_M_FW_ID/4],golden[i].word,sizeof(id)));
+        activate_legacy();TEST(Maxion_Packet_Configure_Host_Map(bar_base,dram_extent)==0);
+        Maxion_Packet_Publish();
+        TEST(!memcmp(&dir[(ET_PACKET_CAP_DIR_OLD_BYTES+ET_PACKET_CAP_FW_ID_OFF)/4],golden[i].word,sizeof(id)));
+    }
 }
 static void prove_no_risky_access(void)
 {
@@ -119,5 +148,6 @@ int main(void)
     TEST(candidate_reads>0 && !page_initialized && !page_writes);
     reset_arm(NO_INPUT);feed(request);feed("MXPACKET ARM stale from previous boot\r");
     TEST(!Maxion_Packet_Request_Arm());prove_no_risky_access();
-    printf("PASS: %u arm/skip assertions; actual source, stale RX/pretyped/invalid/timeout drop, fresh two-phase arm only, one-boot closure, hung-probe reset defaults to ZERO risky accesses\n",test_count);
+    golden_encoding_tests();
+    printf("PASS: %u arm/skip assertions; actual source, exact token ID including leading-zero/high-bit golden vectors, stale/invalid/timeout drop, two-phase arm only, one-boot closure, hang/reset SKIP ZERO risky accesses\n",test_count);
 }

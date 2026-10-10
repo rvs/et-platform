@@ -4,3 +4,6 @@ test_package/build
 locks/
 variables.env
 conan-ci-pipelines-common/
+
+# Verbatim shared ABI export for standalone/DKMS packaging (make packet-headers).
+/include/transports/mxpacket/

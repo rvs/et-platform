@@ -331,6 +331,8 @@ static inline void et_print_mgmt_dir(struct device *dev, u8 *dir_data,
 {
 	int i = 0;
 	size_t remaining_size;
+	u8 *reg_pos;
+	struct et_dir_mem_region *reg;
 	struct et_mgmt_dir *mgmt_dir;
 
 	if (!dir_data || !dir_size)
@@ -402,21 +404,29 @@ static inline void et_print_mgmt_dir(struct device *dev, u8 *dir_data,
 	dev_dbg(dev, "Attributes Size         : 0x%x\n\n",
 		mgmt_dir->vqueue.attributes_size);
 
-	remaining_size = dir_size - sizeof(struct et_mgmt_dir_header) -
-			 sizeof(struct et_mgmt_dir_vqueue);
-	while (remaining_size >= sizeof(struct et_dir_mem_region)) {
+	reg_pos = dir_data + mgmt_dir->header.attributes_size;
+	reg_pos += ((struct et_mgmt_dir_vqueue *)reg_pos)->attributes_size;
+	remaining_size = dir_size - (reg_pos - dir_data);
+	while (remaining_size >= sizeof(*reg)) {
+		reg = (struct et_dir_mem_region *)reg_pos;
+		if (reg->attributes_size < sizeof(*reg) ||
+		    reg->attributes_size > remaining_size)
+			break;
+		/* Unknown append-only capabilities have no mapped-region slot. */
+		if (reg->type >= MGMT_MEM_REGION_TYPE_NUM)
+			goto next_region;
 		dev_dbg(dev, "Mgmt DIRs Memory Region[%d]\n", i);
 		dev_dbg(dev, "Attributes Size         : 0x%x\n",
-			mgmt_dir->mem_region[i].attributes_size);
+			reg->attributes_size);
 		dev_dbg(dev, "I/O Access              : 0x%x\n",
-			mgmt_dir->mem_region[i].access.io_access);
+			reg->access.io_access);
 		dev_dbg(dev, "Access (Node access)    : 0x%x\n",
-			mgmt_dir->mem_region[i].access.node_access);
+			reg->access.node_access);
 		dev_dbg(dev, "Access (DMA Alignment)  : 0x%x\n",
-			mgmt_dir->mem_region[i].access.dma_align);
+			reg->access.dma_align);
 		dev_dbg(dev, "Access (Reserved)       : 0x%x\n",
-			mgmt_dir->mem_region[i].access.reserved);
-		switch (mgmt_dir->mem_region[i].type) {
+			reg->access.reserved);
+		switch (reg->type) {
 		case MGMT_MEM_REGION_TYPE_VQ_BUFFER:
 			dev_dbg(dev,
 				"Type                    : %d - VQ Buffer\n",
@@ -461,19 +471,19 @@ static inline void et_print_mgmt_dir(struct device *dev, u8 *dir_data,
 				"Type                    : Unknown region\n");
 		}
 		dev_dbg(dev, "BAR                     : 0x%x\n",
-			mgmt_dir->mem_region[i].bar);
+			reg->bar);
 		dev_dbg(dev, "BAR Offset              : 0x%llx\n",
-			mgmt_dir->mem_region[i].bar_offset);
+			reg->bar_offset);
 		dev_dbg(dev, "BAR Size                : 0x%llx (%lld)",
-			mgmt_dir->mem_region[i].bar_size,
-			mgmt_dir->mem_region[i].bar_size);
+			reg->bar_size,
+			reg->bar_size);
 		dev_dbg(dev, "BAR Region PhysAddr     : 0x%llx\n",
-			region[mgmt_dir->mem_region[i].type].access.p2p_access ?
-				region[mgmt_dir->mem_region[i].type]
+			region[reg->type].access.p2p_access ?
+				region[reg->type]
 					.p2p.pci_bus_addr :
-				region[mgmt_dir->mem_region[i].type]
+				region[reg->type]
 					.io.host_phys_addr);
-		if (!region[mgmt_dir->mem_region[i].type].io.mapped_baseaddr)
+		if (!region[reg->type].io.mapped_baseaddr)
 			dev_dbg(dev, "BAR Region Kern VirtAddr: N/A\n");
 		else
 			// NOTE: It is not allowed to expose kernel virtual
@@ -482,14 +492,16 @@ static inline void et_print_mgmt_dir(struct device *dev, u8 *dir_data,
 			// Suppressed the checkpatch.pl warning by replacing
 			// %px usage with %llx
 			dev_dbg(dev, "BAR Region Kern VirtAddr: 0x%llx\n",
-				(u64 __force)region[mgmt_dir->mem_region[i].type]
+				(u64 __force)region[reg->type]
 					.io.mapped_baseaddr);
-		if (mgmt_dir->mem_region[i].dev_address == 0)
+		if (reg->dev_address == 0)
 			dev_dbg(dev, "Dev Address             : N/A\n\n");
 		else
 			dev_dbg(dev, "Dev Address             : 0x%llx\n\n",
-				mgmt_dir->mem_region[i].dev_address);
-		remaining_size -= sizeof(struct et_dir_mem_region);
+				reg->dev_address);
+		next_region:
+		remaining_size -= reg->attributes_size;
+		reg_pos += reg->attributes_size;
 		i++;
 	}
 	mutex_unlock(&dir_print_mutex);
@@ -597,6 +609,8 @@ static inline void et_print_ops_dir(struct device *dev, u8 *dir_data,
 {
 	int i = 0;
 	size_t remaining_size;
+	u8 *reg_pos;
+	struct et_dir_mem_region *reg;
 	struct et_ops_dir *ops_dir;
 
 	if (!dir_data || !dir_size)
@@ -650,21 +664,29 @@ static inline void et_print_ops_dir(struct device *dev, u8 *dir_data,
 	dev_dbg(dev, "HP SQ Size              : 0x%x\n\n",
 		ops_dir->vqueue.hp_sq_size);
 
-	remaining_size = dir_size - sizeof(struct et_ops_dir_header) -
-			 sizeof(struct et_ops_dir_vqueue);
-	while (remaining_size > 0) {
+	reg_pos = dir_data + ops_dir->header.attributes_size;
+	reg_pos += ((struct et_ops_dir_vqueue *)reg_pos)->attributes_size;
+	remaining_size = dir_size - (reg_pos - dir_data);
+	while (remaining_size >= sizeof(*reg)) {
+		reg = (struct et_dir_mem_region *)reg_pos;
+		if (reg->attributes_size < sizeof(*reg) ||
+		    reg->attributes_size > remaining_size)
+			break;
+		/* Unknown append-only capabilities have no mapped-region slot. */
+		if (reg->type >= OPS_MEM_REGION_TYPE_NUM)
+			goto next_region;
 		dev_dbg(dev, "Ops DIRs Memory Region[%d]\n", i);
 		dev_dbg(dev, "Attributes Size         : 0x%x\n",
-			ops_dir->mem_region[i].attributes_size);
+			reg->attributes_size);
 		dev_dbg(dev, "I/O Access              : 0x%x\n",
-			ops_dir->mem_region[i].access.io_access);
+			reg->access.io_access);
 		dev_dbg(dev, "Access (Node access)    : 0x%x\n",
-			ops_dir->mem_region[i].access.node_access);
+			reg->access.node_access);
 		dev_dbg(dev, "Access (DMA Alignment)  : 0x%x\n",
-			ops_dir->mem_region[i].access.dma_align);
+			reg->access.dma_align);
 		dev_dbg(dev, "Access (Reserved)       : 0x%x\n",
-			ops_dir->mem_region[i].access.reserved);
-		switch (ops_dir->mem_region[i].type) {
+			reg->access.reserved);
+		switch (reg->type) {
 		case OPS_MEM_REGION_TYPE_VQ_BUFFER:
 			dev_dbg(dev,
 				"Type                    : %d - VQ Buffer\n",
@@ -680,19 +702,19 @@ static inline void et_print_ops_dir(struct device *dev, u8 *dir_data,
 				"Type                    : Unknown region\n");
 		}
 		dev_dbg(dev, "BAR                     : 0x%x\n",
-			ops_dir->mem_region[i].bar);
+			reg->bar);
 		dev_dbg(dev, "BAR Offset              : 0x%llx\n",
-			ops_dir->mem_region[i].bar_offset);
+			reg->bar_offset);
 		dev_dbg(dev, "BAR Size                : 0x%llx (%lld)",
-			ops_dir->mem_region[i].bar_size,
-			ops_dir->mem_region[i].bar_size);
+			reg->bar_size,
+			reg->bar_size);
 		dev_dbg(dev, "BAR Region PhysAddr     : 0x%llx\n",
-			region[ops_dir->mem_region[i].type].access.p2p_access ?
-				region[ops_dir->mem_region[i].type]
+			region[reg->type].access.p2p_access ?
+				region[reg->type]
 					.p2p.pci_bus_addr :
-				region[ops_dir->mem_region[i].type]
+				region[reg->type]
 					.io.host_phys_addr);
-		if (!region[ops_dir->mem_region[i].type].io.mapped_baseaddr)
+		if (!region[reg->type].io.mapped_baseaddr)
 			dev_dbg(dev, "BAR Region Kern VirtAddr: N/A\n");
 		else
 			// NOTE: It is not allowed to expose kernel virtual
@@ -701,14 +723,16 @@ static inline void et_print_ops_dir(struct device *dev, u8 *dir_data,
 			// Suppressed the checkpatch.pl warning by replacing
 			// %px usage with %llx
 			dev_dbg(dev, "BAR Region Kern VirtAddr: 0x%llx\n",
-				(u64 __force)region[ops_dir->mem_region[i].type]
+				(u64 __force)region[reg->type]
 					.io.mapped_baseaddr);
-		if (ops_dir->mem_region[i].dev_address == 0)
+		if (reg->dev_address == 0)
 			dev_dbg(dev, "Dev Address             : N/A\n\n");
 		else
 			dev_dbg(dev, "Dev Address             : 0x%llx\n\n",
-				ops_dir->mem_region[i].dev_address);
-		remaining_size -= sizeof(struct et_dir_mem_region);
+				reg->dev_address);
+		next_region:
+		remaining_size -= reg->attributes_size;
+		reg_pos += reg->attributes_size;
 		i++;
 	}
 	mutex_unlock(&dir_print_mutex);

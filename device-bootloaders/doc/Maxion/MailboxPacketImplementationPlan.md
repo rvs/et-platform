@@ -1,16 +1,21 @@
 # Maxion mailbox packet link: implementation plan
 
-**Status: proposed work, not authorization to implement or access hardware.**
+**Execution update, October 10, 2026:** the implementation and bounded
+single-card/single-CPU packet/IP qualification are complete; see
+[hardware results](MailboxPacketHardwareQualification.md) and the subsequent
+[streaming bandwidth measurements](MailboxPacketBandwidth.md).
+This plan is not automatic authorization to deploy or access hardware.
 All implementation and documentation work in this repository belongs on
 **`maxion`**.
 
-Implementation progress and the uncompleted hardware gates are recorded in
+Implementation progress, evidence and remaining qualification limits are recorded in
 [MailboxPacketStatus.md](MailboxPacketStatus.md).
 
-The checkout has been switched to `maxion`. Only the two research-document
-commits were brought over from `thermals`: `c464e93` and `cd94a0b`. No thermal
-implementation changes were merged. The Maxion bring-up baseline remains
-`e3d498c` plus these documents.
+At plan inception, the checkout was switched to `maxion` with only two
+research-document commits brought over from `thermals`: `c464e93` and
+`cd94a0b`; the bring-up baseline was `e3d498c` plus those documents.
+Subsequent commits implement this plan and preserve the deployed boot-counter
+fix (`e9495ec`). No thermal-feature implementation was merged.
 
 Design/evidence:
 [mailbox transport proposal](MailboxPacketTransport.md),

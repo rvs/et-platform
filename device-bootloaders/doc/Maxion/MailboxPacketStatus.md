@@ -7,6 +7,12 @@ qualification**, not production or all-card silicon certification. See
 [the hardware qualification report](MailboxPacketHardwareQualification.md)
 for compatibility, artifacts, raw evidence locators and limits.
 
+The subsequent [verified streaming bandwidth measurements](MailboxPacketBandwidth.md)
+cover raw packets and TCP, each one-way direction and equal-volume duplex.
+That separate run completed all 18 pairs and a clean unarmed/stopped handoff
+on October 10, 2026 at 10:58:24 PDT. Its application-goodput numbers are not
+PCIe bus-capacity measurements.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

@@ -10,6 +10,9 @@ also completed real-hardware comparisons, stress and safe handoff at
 and opt-in adaptive TUN polling without changing the wire ABI or weakening
 validation, retention, ordering or shutdown guarantees. Larger storage,
 notifications and a native netdev remain separate work.
+The [next-performance proposal](MailboxPacketPerformanceNext.md) ranks these
+larger changes and records an offline I/O-operation census; it is not an
+implementation, qualification result or authorization for hardware access.
 This plan is not automatic authorization to deploy or access hardware.
 All implementation and documentation work in this repository belongs on
 **`maxion`**.

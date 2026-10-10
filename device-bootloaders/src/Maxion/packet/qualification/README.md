@@ -1,8 +1,10 @@
 # Manual qualification helpers (opt-in)
 
-These production sources are copied **verbatim**, with reviewed SHA-256s in
+These sources are copied **verbatim**, with reviewed SHA-256s in
 `SHA256SUMS`, from `mx-packet/api-hw-check/mxp-api-check.c` and
-`mx-packet/hw-netclock-offline/mxp-iptest.c`. They use normal Linux syscalls;
+`mx-packet/hw-netclock-offline/mxp-iptest.c`, plus `mx-packet/bandwidth/`'s
+`mxp-bandwidth.c` and separate `test-bandwidth.c` (October 10, 2026 exact-hash
+software PASS in `INDEPENDENT-FINAL-REVIEW.md`). They use normal Linux syscalls;
 the API checker uses only the authoritative shared GET_INFO ioctl, read/write
 and poll. No private ABI, reset, QUIESCE, deployment or TUN-setup helper.
 `REVIEW.md` is the original **offline** API review, retained verbatim; its
@@ -26,13 +28,92 @@ Override `HOST_CC`, `RISCV_CC`, `CFLAGS` and `OUT` as for the existing tools.
 Neither `all` nor `initramfs-inputs` includes these helpers. Packaging/deployment
 is a separate manual parent action; never package the offline model.
 
-The two qualification test targets run 56 native API model/argument checks and
+The two qualification test targets run 56 API model/argument checks and
 the IP helper's AF_UNIX-only selftest (eight positive pairs, two corruption
-pairs, one oversized-datagram rejection). The sanitizer target uses ASan/UBSan.
-The model includes unchanged production source behind test-only syscall
+pairs, one oversized-datagram rejection), plus the separate bandwidth model:
+30 positive pairs (18 full 4-MiB pairs) and 87 negative/status/parser cases.
+The sanitizer target uses ASan/UBSan, including bandwidth leak detection.
+Only `test-bandwidth` compiles the TEST_ONLY syscall hooks; the production
+benchmark has no mock/fd/selftest CLI or runtime model/device bypass.
+Repository-relative shared includes and overridable `OUT` replace the frozen
+deliverable's absolute build paths; reviewed C bytes are unchanged. Relocated
+build binaries need fresh binary hashes/provenance before deployment: source
+identity does not promise the original out-of-tree binary hashes.
+The API model includes unchanged production source behind test-only syscall
 wrappers; EFAULT probes a real pipe into the real anonymous PROT_NONE mapping.
 Other packet-driver behavior is simulated, not driver or silicon qualification.
 Tests do not open physical endpoints/TUN, configure networking or execute RV64.
+
+## Manual finite bandwidth benchmark (parent only)
+
+This is independent streaming with byte verification, **not echo**. Actual host
+is always coordinator/client, guest always server, even for guest-to-host.
+Explicit argv (matching peers; guest first, wait for stderr `event:ready`):
+
+```text
+mxp-bandwidth raw guest MODE 4194304 RUN_ID 180000 --device /dev/et_mx_packet
+mxp-bandwidth raw host MODE 4194304 RUN_ID 180000 --device /absolute/host/device
+mxp-bandwidth tcp guest MODE 4194304 RUN_ID 180000 --isolated-netns-confirmed
+mxp-bandwidth tcp host MODE 4194304 RUN_ID 180000 --isolated-netns-confirmed
+```
+
+`MODE` is `host-to-guest`, `guest-to-host` or `duplex`; each pair uses identical
+mode/count and a fresh nonzero u64 `RUN_ID`. Bounds: bytes1..67108864 per active
+direction, timeout1..180000 ms (one unchanged local-monotonic deadline, including
+startup). Plan **three trials/mode/transport, 4 MiB/active direction**: nine raw
+pairs and nine TCP pairs, never concurrent pairs. Preserve all receipts/order/
+durations and failures. Require **both exit0 and ok:true**, matching run/mode/
+count, exact TX/RX and peer-verified totals (4194304 or0; duplex both4194304).
+No auto retry/drain/reset/quiesce; closing is not driver shutdown.
+
+Host `CLOCK_MONOTONIC` starts after checked READY, **before GO**, and freezes
+after all expected useful RX is verified, TX submitted and peer DONE/count
+checked. READY/setup/connect/UART are excluded. ACK/FINAL, raw empty-input and
+healthy unchanged-session v1 GET_INFO, or TCP shutdown/EOF are **mandatory
+untimed postchecks**, under the same deadline; any failure invalidates the pair
+and suppresses successful rates despite the captured data interval. Guest
+timing is local, never the primary denominator. Use host `host_elapsed_ns`:
+`useful_bytes * 8 * 1000000000 / host_elapsed_ns`; duplex aggregate uses TX+RX
+over that same interval. Parse u64 counters/ns with exact integers, not JS doubles.
+Headers/control/TCP/IP overhead are not useful bytes; whole-invocation
+`framed_*` or cumulative driver counters are not wire-bandwidth numerators.
+
+Raw requires independently verified absolute character-device paths, exclusive
+healthy UP/UP ownership and stable firmware/host/guest identities on both peers.
+Raw frames carry **1452 useful bytes** plus48 header bytes at most1500 total;
+TCP frames carry **64 KiB useful bytes** with partial stream I/O.
+
+**Before any live TCP argv**, parent independently proves pinned, isolated
+host/guest namespace identities and contents: only lo+mxp0, MTU1500, offloads
+and IPv6 disabled, documentation peer-only addresses/routes, no uplink/default
+route/NAT/forwarding/root-namespace fallback. Parent supervises bridges/helper
+in those exact namespaces. Fixed host192.0.2.1/guest192.0.2.2, mxp0,
+TCP40003; no setup by benchmark. PID1 namespace comparison and the explicit
+confirmation argument are defense-in-depth/attestation, **not isolation proof**.
+TCP helper issues **no GET_INFO**: parent must record/validate healthy
+same-session packet pre/post snapshots around the bridge ownership window,
+without competing for its exclusive fd. Gate all covered trials on successful
+window postcheck; disclose shared-window bracketing, not in-process/per-trial
+status. Retain an independent actual-host watchdog, bounded bridge lifetime
+and approved cleanup; nine180s deadlines cannot fit a guaranteed600s window.
+Require remaining-time headroom or STOP, not fewer/smaller trials or extensions.
+
+Report median and min–max separately per transport/mode/direction, with duplex
+sum labeled; never pool raw/TCP or substitute duration-weighted averaging.
+4 MiB/three trials are finite samples, not steady-state proof; first-trial
+cache/process effects and TCP ramp-up matter (no excluded data warmup).
+Generation/verification CPU, copies/scheduling and bridge/stack work are timed.
+Raw's **2 ms backpressure polling can pace one-way traffic**; different frame
+sizes change CPU cost. **9.33 MHz is the calibrated CLINT timer, not CPU
+frequency**. Results are verified application goodput, **not PCIe bandwidth**
+or maximum transport capacity; model rates are not hardware estimates.
+
+Parent-reported October 10, 2026 raw matrix: all nine pairs PASS, 4 MiB per
+active direction, three trials/mode; medians approximately **1.45 Mb/s H2G,
+2.36 Mb/s G2H, 2.88 Mb/s aggregate duplex**. Those summary values do not
+replace per-mode ranges/receipts. **TCP bandwidth testing is not yet complete**;
+the offline TCP-stream model does not establish hardware TCP bandwidth.
+Integration itself performed only local builds/models, no hardware deployment.
 
 ## Manual API test: one checker, one opposite echo
 

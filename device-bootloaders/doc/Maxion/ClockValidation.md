@@ -1,7 +1,12 @@
-# Maxion clock audit and benchmarking prerequisites
+# Maxion clock audit, measured timebase correction and benchmarking prerequisites
 
-Read-only audit, October 6, 2026. The user's Linux/UART session was not touched:
+Initial read-only audit, October 6, 2026. The user's Linux/UART session was not touched:
 no SSH/DM access, PLL writes, reboot, new serial reader or on-card benchmark.
+An authorized hardware follow-up on **October 10, 2026** independently validated
+the nominal **9,330,000 Hz** CLINT timebase and corrected sleeps after a fresh
+boot (section 4). The canonical common DT now uses that value. This source
+correction does not retune PLLs or change SP RTOS scheduling; the **1 GHz core**
+remains a programmed target, not a measured CPU frequency.
 
 ## 1. Correction: the saved firmware programs a 1 GHz core target
 
@@ -59,7 +64,7 @@ The October 5–6 conversation and saved logs distinguish discussion from action
 No session change to the Maxion PLL programming routine, or switch from core
 mode 3 to mode 2, was found in the recorded work.
 
-## 3. The current Linux timebase is not trustworthy for benchmarking
+## 3. Historical 3,733,333 Hz Linux timebase was miscalibrated
 
 The old “uncore / 250 = 3.733333 MHz” claim must be withdrawn.
 
@@ -89,8 +94,9 @@ root. `ioshire/maxshire/maxneigh/maxion/maxion.v:162` connects this system clock
 to `clock_uncore`.
 
 With the approximately 933 MHz uncore, the expected CLINT rate is therefore
-**approximately 9.33 MHz**. The nominal corrected DT value would be **9,330,000**,
-subject to validation against an independent host clock.
+**approximately 9.33 MHz**. The October 6 audit proposed the nominal corrected
+DT value **9,330,000**, subject to validation against an independent host clock.
+The October 10 measurements below provide that validation.
 
 Saved observations support the factor-of-approximately-2.5 mismatch:
 
@@ -105,14 +111,15 @@ Saved observations support the factor-of-approximately-2.5 mismatch:
   That latency comes from SP `timer_get_ticks_count()` converted to microseconds,
   not the FreeRTOS scheduler-tick assumption.
 
-The existing common DTS and archived captures still contain **3,733,333**.
-This audit changes documentation/comments only; it deliberately does not change
-the live kernel, PLLs, FreeRTOS settings or DT property. A controlled follow-up
-must correct/calibrate the DT timebase and verify it externally before treating
-kernel timestamps, sleep durations, uptime or benchmark seconds as wall time.
-Changing SP scheduling globally is a separate regression-sensitive task.
+At the time of the October 6 audit, the common DTS and archived captures contained
+**3,733,333**. That initial audit changed documentation/comments only; it did not
+change the live kernel, PLLs, FreeRTOS settings or DT property. The common DTS is
+now corrected, but historical captures and already-built images are not rewritten
+by this source change. Their timestamps, sleep durations, uptime and benchmark
+seconds remain miscalibrated. Changing SP scheduling globally is a separate
+regression-sensitive task.
 
-An immediate operator-run check from the existing BusyBox console is:
+The audit proposed this operator-run check from the BusyBox console:
 
 ```sh
 printf 'START\n'; sleep 30; printf 'END\n'
@@ -120,9 +127,72 @@ printf 'START\n'; sleep 30; printf 'END\n'
 
 Measure START-to-END using a host clock or stopwatch, **not Linux's `time` command**.
 About 12 real seconds would confirm the approximately 2.5x-fast guest clock.
-This is a diagnostic to run, not a newly captured result.
+This was a proposed diagnostic, not a result captured by the October 6 audit.
+The October 10 follow-up actually measured it (below).
 
-## 4. Measure clock rate and useful performance separately
+## 4. Measured timebase validation — October 10, 2026
+
+Public evidence from the authorized run is saved under
+`$MXP_OUT/hw-20261010.AkGbdi/`. This documentation uses
+`boot1-timer-analysis.json`, the `boot*-sleep*.json` files and the public
+`boot1-console-summary.log` / `boot2-console-summary.log`; private bootstrap
+environments and seed-bearing artifacts are not documentation inputs.
+
+### Raw counter against an independent host clock
+
+Boot 1 still advertised `aclint-mtimer @ 3733333Hz`. Raw time-counter deltas
+were compared with independent host-clock request/response intervals, rather
+than Linux elapsed seconds. `boot1-timer-analysis.json` records:
+
+| Capture | Samples | Frequency lower / upper bound (Hz) | Midpoint regression (Hz) |
+|---|---:|---|---:|
+| Initial series | 101 | 9,325,083.01 / 9,334,364.87 | 9,330,271.95 |
+| 30-second series | 31 | 9,326,947.97 / 9,332,424.54 | 9,329,903.31 |
+
+**9,330,000 Hz lies inside both intervals.** It is the measured-consistent,
+rounded nominal integer rate for the DT property, not a claim of exact physical
+frequency on this card or all chips. Request/response latency and host timing
+bound the estimate; the midpoint regression is an estimate, not an exact
+calibration. The uncore target is 933 MHz, not 933.333 MHz; neither the programmed
+target nor these data justify substituting **9,333,333 Hz**.
+
+With the historical DT, `boot1-sleep30.json` records `sleep 30` taking
+**11.999485490 host seconds**, a guest/host ratio of **2.500107**. This directly
+confirms the fast Linux clock suspected in the October 6 audit.
+
+### Fresh corrected boot and repeated sleeps
+
+Boot 2 used an explicitly overridden **9,330,000 Hz** DT in the private boot
+configuration; the public console summary confirms
+`aclint-mtimer @ 9330000Hz`. This hardware test preceded the canonical source
+change, so it validates the value, not a boot of a subsequently rebuilt
+repository image. No private configuration or bootstrap seed is reproduced here.
+
+Host-timed UART START-to-END measurements were:
+
+| Guest sleep | First host elapsed (seconds) | Repeat host elapsed (seconds) |
+|---|---:|---:|
+| 10 seconds | 9.999616008 | 9.999703895 |
+| 30 seconds | 29.998593285 | 29.999689932 |
+
+These are end-to-end UART observations with instrumentation/latency uncertainty,
+not precision oscillator metrology. They validate removal of the approximately
+2.5x scaling error without claiming zero error or measured core MHz.
+
+The fresh boot also reached **UP/UP** with all three packet identities renewed.
+Both directions passed repeated tests for every packet length **1..1500** and
+the **256 x 1500-byte** pressure case; the run reported **zero faults**. This
+records the tested deployment, not unrestricted packet/OS reliability or
+permission to skip bootstrap and ownership checks on another boot.
+
+The canonical `opensbi/etsoc1-maxion.dtsi` now sets
+`timebase-frequency = <9330000>` for hello, normal Linux and opt-in packet trees.
+The offline `linux/test-dts.py` shared-hardware assertion checks all three
+compiled trees against that value. No PLL mode, SP FreeRTOS timing, or binary
+baseline is changed. Existing images need a rebuilt DT (and firmware where the
+DT is embedded) and a controlled reboot to pick up the source correction.
+
+## 5. Measure clock rate and useful performance separately
 
 ### Actual effective core frequency
 

@@ -46,7 +46,7 @@ class DeviceTreeTests(unittest.TestCase):
         self.assertEqual(self.cells(PLIC, "esperanto,keep-priorities"), [])
         self.assertEqual(self.cells("/soc/serial@12007000", "interrupts"), [15])
         self.assertEqual(self.cells("/soc/serial@12007000", "current-speed"), [0])
-        self.assertEqual(self.cells("/cpus", "timebase-frequency"), [3733333])
+        self.assertEqual(self.cells("/cpus", "timebase-frequency"), [9330000])
 
     def test_hello(self):
         self.compile(HERE.parent / "opensbi/etsoc1-maxion.dts")

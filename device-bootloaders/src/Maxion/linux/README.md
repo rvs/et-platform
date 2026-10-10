@@ -5,13 +5,17 @@ BusyBox shell, both with `maxcpus=1` and with all four CPUs. Sv39, SBI timers/IP
 UART1 interrupts, per-CPU process affinity, and CPU3 offline/online work.
 This is a development bring-up, not a production port.
 
-**Clock audit correction:** the actual saved firmware selects a **1 GHz** core
-target despite the legacy `MAXION_PLL_MHZ_1500` name. The common DT's 3,733,333 Hz
-timebase was derived from incorrectly scaled SP scheduler ticks; saved evidence
-indicates Linux time runs approximately 2.5x fast. Do not trust timing/benchmark
-scores until this is corrected and checked against a host clock. See
-[`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md). The audit did not
-reboot or alter the user's live session.
+**Clock correction validated October 10, 2026:** the common DT now uses
+**9,330,000 Hz**, a nominal integer rate consistent with independent host-clock
+bounds. A fresh boot using that value passed repeated host-timed 10/30-second
+sleeps. The historical 3,733,333 Hz value, derived from incorrectly scaled SP
+scheduler ticks, made Linux time approximately 2.5x fast; archived timings with
+that value remain miscalibrated. This changes software time interpretation, not
+PLLs or SP RTOS settings. The saved firmware's **1 GHz** core target (despite the
+legacy `MAXION_PLL_MHZ_1500` name) is still a programmed target, **not a measured
+CPU frequency**. See [`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md)
+for measurements, uncertainty and scope; this is not exact calibration for every
+chip or qualification of benchmark scores.
 
 For copy-paste commands and captured output at every stage, including complete
 one/four-CPU UART transcripts, see
@@ -221,7 +225,7 @@ remain unvalidated. The kernel still includes some unused defconfig facilities.
 Known hardware errata remain; this boot result does not establish general-purpose
 OS isolation or production SMP reliability.
 
-## Opt-in packet endpoint (offline, not hardware-qualified)
+## Opt-in packet endpoint
 
 The build now reproducibly installs a built-in platform-driver overlay and the
 verbatim shared `et-common-libs` packet core; modules remain disabled. Network
@@ -231,8 +235,11 @@ DTS also requires a trusted, current firmware initialization/identity handoff
 before even its first mailbox read; selecting that DTS alone is insufficient.
 See [PacketDriver.md](PacketDriver.md) for build inputs, the bootstrap contract,
 root-only packet API, raw time-counter diagnostic, and offline mock tests.
-Firmware/host readiness, physical ordering and deployment remain parent-review
-and authorized-hardware-test gates.
+The October 10 clock-validation run also repeated bidirectional packet tests
+after the corrected-timebase reboot (see
+[`ClockValidation.md`](../../../doc/Maxion/ClockValidation.md)). That run does
+not remove the firmware/host readiness, physical ordering, parent-review and
+authorized-hardware-test gates for other deployments.
 `build-initramfs.sh` additionally accepts an explicit fourth `packet-tools-dir`
 argument (or `PACKET_TOOLS_DIR`) to validate/package only the static RISC-V
 `mxpctl`/`mxp-tun` executables. Without it the original archive/init recipe is

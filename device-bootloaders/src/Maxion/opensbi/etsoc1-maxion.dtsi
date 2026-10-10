@@ -21,10 +21,11 @@
 //     mvendorid 0x5e5, marchid 0x8000000000000002, mimpid 0x1
 //   * Historical report: ~3.7297e6 CLINT ticks per assumed RTOS second.
 //     CORRECTION: that scheduler interval is not a wall second. RTL divides
-//     uncore by 100 (~9.33 MHz at the 933 MHz target), not 250. The historical
-//     property below is retained pending a controlled, host-clock-validated
-//     correction; do not use this timing for benchmarks. See
-//     doc/Maxion/ClockValidation.md. This audit does not retune any PLL.
+//     uncore by 100 (~9.33 MHz at the 933 MHz target), not 250.
+//     Host-clock validation on 2026-10-10 supports the nominal 9,330,000 Hz
+//     timebase below; the old 3,733,333 made Linux time ~2.5x fast.
+//     This is not an exact all-chip rate or a measured CPU frequency. See
+//     doc/Maxion/ClockValidation.md. No PLL or SP RTOS change is involved.
 //   * OpenSBI v1.9 booted with this file (2026-10-06): priv spec 1.11, 8 PMP
 //     entries (4 B granularity, 38 address bits), 29 HPM counters, 1 debug
 //     trigger, extensions reported: zihpm, sdtrig, f, d.
@@ -60,8 +61,8 @@
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
-		/* Historical, miscalibrated value; see ClockValidation.md. */
-		timebase-frequency = <3733333>;
+		/* Measured-consistent nominal rate; see ClockValidation.md. */
+		timebase-frequency = <9330000>;
 
 		cpu0: cpu@0 {
 			device_type = "cpu";

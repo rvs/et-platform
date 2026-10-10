@@ -214,12 +214,59 @@ existing supplied TUN fd's flags. Interface MTU must already be<=requested
 It uses bounded8-packet queues in each direction and nonblocking reads/writes.
 When packet TX is full, packet RX and TUN TX still poll/progress; when a bounded
 queue fills, input is backpressured. Oversized packets fail, never truncate.
-Requested readable poll events are serviced immediately. OUT-only wakeups retain
-a 1-ms retry backoff because generic packet POLLOUT need not fit the queued
-frame. This does not change queue limits, packet validation or failure handling.
+**Default `--active-poll-us 0` (also when omitted) restores the original legacy
+policy:** `poll(...,10)` and a single unchecked/non-restarted1-ms `nanosleep`
+after **every** positive nonterminal poll, including requested RX. The standalone
+RX-no-sleep default regressed TCP with the legacy drivers and is not retained.
+Legacy duration waits retain their original possible10-ms poll/1-ms sleep
+overshoot; no high-resolution wait or additional clock reads enter that path.
+
+**Offline experiment, explicit opt-in only:** `--active-poll-us N`, N50..10000
+(microseconds), enables `ppoll` with a positive timespec relative timeout.
+Each successful whole-packet read into a bounded queue **or** successful
+whole-packet destination write renews a20-ms recent-traffic window on local
+CLOCK_MONOTONIC. Readiness alone, EAGAIN, ENOTCONN, EINTR, failed I/O and poll
+timeouts never renew it. While within that window, wait N microseconds;
+otherwise wait the original10 ms. Active waits are also capped at window
+expiry; all enabled-mode waits/pauses are capped at remaining duration, with
+no wait issued once the deadline is reached (no zero-time polling/busy loop).
+These are requested timeout values, not scheduler latency guarantees.
+
+Enabled mode attempts requested RX immediately without an intervening sleep.
+OUT-only/non-requested-RX positive wakeups yield for N microseconds while active,
+or1 ms while idle, because generic POLLOUT need not fit the queued frame.
+If requested RX then yields **no useful progress**, the same finite pause occurs
+*after* the immediate read attempt, before repolling; sticky false-readable hints
+cannot busy-spin either. Active pauses are capped at window expiry and duration.
+Interrupted enabled-mode pauses resume only their remaining bounded interval,
+unless SIGINT/TERM or duration stops the bridge; other sleep errors are fatal.
+Interrupted ppoll returns to the pump/deadline check; other ppoll errors are
+fatal, with no silent legacy fallback. Requested ERR/NVAL and HUP without IN
+remain terminal; HUP+IN gets the same whole-packet drain/EOF handling as before.
+Linux/glibc support is required; `_GNU_SOURCE` exposes ppoll, and local Linux
+`fs/select.c` uses the timespec deadline and high-resolution poll wait path.
+This changes no kernel/ABI, queue size, one-packet-per-direction fairness,
+packet validation, or error/delivery semantics.
+
+Keep the default0 throughout evaluation. Parent-owned, separately authorized
+hardware comparisons must test N1000,250,100 with the read/poll-demand-RX drivers
+(whose periodic worker remains unchanged), including bidirectional pressure,
+integrity, throughput and CPU cost, before any default decision. Offline virtual
+time tests are not performance evidence; old-driver RX pacing can matter.
 Default duration is10000 **machine-local CLOCK_MONOTONIC** milliseconds; use a
 generous `--duration-ms` and host supervision for guest sessions until calibrated. SIGINT/TERM terminates; pending local queue
 counts are reported/discarded, not falsely declared delivered. No reset occurs.
+
+`test-bridge.py` runs the actual bridge/packet I/O against TEST_ONLY syscall
+wrappers with virtual time: enabled RX/default RX sleep, eight-slot pressure in
+both directions, fairness and packet order, window expiry/renewal, N boundaries,
+invalid arguments, false IN/OUT yielding, finite remaining-deadline clamps,
+interrupted polls/sleeps, signals and terminal/I/O faults. It is included in
+`make test`/`make test-sanitize`. For an exact historical default control, extract
+the original pre-RX-skip source from commit `c202404` to an offline scratch file
+and pass `--legacy-source /absolute/path/mxp-tun.c`: all50 default cases compare
+compiled-original/current syscall traces, virtual timing and JSON byte-for-byte.
+Use a unique `--out`/Makefile `OUT`; do not overwrite phase-comparison binaries.
 
 Only `--tun NAME` opens `/dev/net/tun` and explicitly attaches/creates that named
 TUN. `--tun-fd N` accepts an already-opened TUN fd or local seqpacket mock; it

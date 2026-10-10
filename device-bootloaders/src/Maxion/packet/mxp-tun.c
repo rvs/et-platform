@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 #define QUEUE 8u
+#define ACTIVE_WINDOW_NS 20000000u
 struct slot { size_t len; unsigned char bytes[MXP_MAX_PAYLOAD]; };
 struct queue { struct slot item[QUEUE]; unsigned head, count, high; };
 static volatile sig_atomic_t stopping;
@@ -25,9 +26,13 @@ static void stop(int sig) { (void)sig; stopping = 1; }
 static void help(void) {
     puts("mxp-tun (--device PATH | --unix PATH | --packet-fd N)\n"
          "        (--tun NAME | --tun-fd N) [--mtu N] [--duration-ms N]\n"
+         "        [--active-poll-us N]\n"
          "Explicit TUN IP-packet bridge: IFF_TUN|IFF_NO_PI, no VNET_HDR/offloads.\n"
          "MTU1..1500, default1500; preconfigure interface MTU manually.\n"
          "8 packets per direction; nonblocking poll services RX while TX full.\n"
+         "Default active-poll-us0: legacy10ms poll,1ms sleep after ALL positive polls.\n"
+         "Opt-in50..10000us: high-resolution polls for20ms after useful progress;\n"
+         "idle10ms; requested RX skips sleep; OUT-only sleeps N us active,1ms idle.\n"
          "Default duration10000ms on LOCAL CLOCK_MONOTONIC; guest timing provisional.\n"
          "SIGINT/TERM stops; neither exit nor fd close automatically quiesces.\n"
          "No addresses, routes, NAT, default-route or host-interface configuration.\n"
@@ -80,13 +85,37 @@ static int validate_tun_fd(struct endpoint *e, unsigned mtu) {
     if (r || req.ifr_mtu <= 0 || (unsigned)req.ifr_mtu > mtu) { errno = EINVAL; return fail("existing TUN MTU"); }
     return 0;
 }
+static struct timespec ns_timespec(uint64_t ns) {
+    struct timespec t = { .tv_sec = (time_t)(ns / 1000000000u),
+                          .tv_nsec = (long)(ns % 1000000000u) };
+    return t;
+}
+/* Enabled mode only: preserve a finite yielding pause even across EINTR,
+ * without sleeping beyond the local duration. Legacy keeps its old syscall
+ * behavior (including its deliberately unchecked, non-restarted sleep). */
+static int retry_pause(unsigned active_us, uint64_t active_until, uint64_t end) {
+    uint64_t now = monotonic_ns();
+    if (now >= end || stopping) return 0;
+    uint64_t ns = now < active_until ? (uint64_t)active_us * 1000u : 1000000u;
+    if (now < active_until && ns > active_until - now) ns = active_until - now;
+    uint64_t until = now + (ns < end - now ? ns : end - now);
+    while (!stopping && now < until) {
+        struct timespec t = ns_timespec(until - now);
+        if (!nanosleep(&t, NULL)) return 0;
+        if (errno != EINTR) return fail("bridge retry sleep");
+        now = monotonic_ns();
+    }
+    return 0;
+}
 int main(int argc, char **argv) {
     const char *device = NULL, *unix_path = NULL, *name = NULL;
-    int fd = -1, tunfd = -1, ch, rc = 0; unsigned mtu = 1500, duration = 10000;
+    int fd = -1, tunfd = -1, ch, rc = 0;
+    unsigned mtu = 1500, duration = 10000, active_us = 0;
     struct endpoint packet, tun; struct queue to_packet = {0}, to_tun = {0};
     static const struct option opts[] = {
         {"device",1,0,'d'}, {"unix",1,0,'u'}, {"packet-fd",1,0,'f'},
-        {"tun",1,0,'t'}, {"tun-fd",1,0,'n'}, {"mtu",1,0,'m'}, {"duration-ms",1,0,'s'}, {"help",0,0,'h'}, {0,0,0,0} };
+        {"tun",1,0,'t'}, {"tun-fd",1,0,'n'}, {"mtu",1,0,'m'}, {"duration-ms",1,0,'s'},
+        {"active-poll-us",1,0,'a'}, {"help",0,0,'h'}, {0,0,0,0} };
     while ((ch = getopt_long(argc, argv, "", opts, NULL)) != -1) switch (ch) {
         case 'd': device = optarg; break; case 'u': unix_path = optarg; break;
         case 'f': fd = (int)parse_number(optarg, 0, INT_MAX); break;
@@ -94,6 +123,12 @@ int main(int argc, char **argv) {
         case 'n': tunfd = (int)parse_number(optarg, 0, INT_MAX); break;
         case 'm': mtu = (unsigned)parse_number(optarg, 1, MXP_MAX_PAYLOAD); break;
         case 's': duration = (unsigned)parse_number(optarg, 1, 3600000); break;
+        case 'a':
+            active_us = (unsigned)parse_number(optarg, 0, 10000);
+            if (active_us && active_us < 50) {
+                fprintf(stderr, "--active-poll-us requires 0 or50..10000\n"); return 2;
+            }
+            break;
         case 'h': help(); return 0; default: return 2;
     }
     if (optind != argc || (!!name + (tunfd >= 0)) != 1 || (fd >= 0 && fd == tunfd)) { help(); return 2; }
@@ -102,19 +137,42 @@ int main(int argc, char **argv) {
     if (name) tunfd = tun_open(name, mtu);
     if (tunfd < 0 || endpoint_fd(&tun, tunfd) || validate_tun_fd(&tun, mtu)) { close(packet.fd); return 1; }
     uint64_t start = monotonic_ns(), end = start + (uint64_t)duration * 1000000;
+    uint64_t active_until = 0;
+    int retry_readable = 0;
     while (!stopping && monotonic_ns() < end) {
         int progress = 0, r;
         r = flush(&to_packet, &packet); if (r < 0) { rc = 1; break; } progress |= r;
         r = flush(&to_tun, &tun); if (r < 0) { rc = 1; break; } progress |= r;
         r = fill(&to_packet, &tun, mtu); if (r < 0) { rc = 1; break; } progress |= r;
         r = fill(&to_tun, &packet, mtu); if (r < 0) { rc = 1; break; } progress |= r;
+        /* Only whole-packet queue admission or successful forwarding renews
+         * the window. Readiness, EAGAIN/ENOTCONN/EINTR and timeouts do not. */
+        if (active_us && progress) {
+            active_until = monotonic_ns() + ACTIVE_WINDOW_NS;
+            retry_readable = 0;
+        }
         if (!progress) {
+            /* Service requested RX first, without sleep. If that hint yielded
+             * no packet/progress, yield before repolling a possibly sticky
+             * readable event. Neither false RX nor false OUT can busy-spin. */
+            if (active_us && retry_readable) {
+                retry_readable = 0;
+                if (retry_pause(active_us, active_until, end)) { rc = 1; break; }
+            }
             struct pollfd p[2] = { { .fd = packet.fd }, { .fd = tun.fd } };
             if (to_tun.count < QUEUE) p[0].events |= POLLIN;
             if (to_packet.count) p[0].events |= POLLOUT;
             if (to_packet.count < QUEUE) p[1].events |= POLLIN;
             if (to_tun.count) p[1].events |= POLLOUT;
-            r = poll(p, 2, 10);
+            if (active_us) {
+                uint64_t now = monotonic_ns();
+                if (now >= end || stopping) break;
+                uint64_t wait = now < active_until ? (uint64_t)active_us * 1000u : 10000000u;
+                if (now < active_until && wait > active_until - now) wait = active_until - now;
+                if (wait > end - now) wait = end - now;
+                struct timespec timeout = ns_timespec(wait);
+                r = ppoll(p, 2, &timeout, NULL);
+            } else r = poll(p, 2, 10);
             if (r < 0 && errno != EINTR) { fail("bridge poll"); rc = 1; break; }
             if (r > 0) {
                 int readable = 0;
@@ -125,11 +183,13 @@ int main(int argc, char **argv) {
                 if (rc) break;
                 for (unsigned k = 0; k < 2; ++k)
                     readable |= p[k].events & p[k].revents & POLLIN;
-                /* Generic POLLOUT may not fit the queued packet. Bound retry
-                 * rate, but service requested readable input immediately. */
-                if (!readable) {
+                /* Default is exactly the original positive-poll backoff,
+                 * including RX. Only opt-in mode services RX without sleep. */
+                if (!active_us) {
                     struct timespec pause = { .tv_nsec = 1000000 }; nanosleep(&pause, NULL);
-                }
+                } else if (!readable) {
+                    if (retry_pause(active_us, active_until, end)) { rc = 1; break; }
+                } else retry_readable = 1;
             }
         }
     }

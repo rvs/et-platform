@@ -161,6 +161,39 @@ static int et_packet_check_live(struct et_packet *p)
 	return result;
 }
 
+/* Under lock, after fresh service. The RX hint is not validation: recv repeats
+ * the core's generation/header/CRC checks and copy-before-credit publication.
+ * Demand does at most one record, only into an empty FIFO; no drain loop or
+ * scheduling change, so idle/full-TX progress remains the periodic worker's.
+ */
+static int et_packet_demand_rx(struct et_packet *p, int result)
+{
+	struct mxp_status status;
+	struct et_packet_frame *frame;
+
+	if (result != MXP_OK || p->stopped || p->error || !p->up || p->rx_count)
+		return result;
+	mxp_get_status(&p->core, &status);
+	if (!status.rx_used)
+		return result;
+	frame = &p->rx[p->rx_head];
+	result = mxp_recv(&p->core, frame->bytes, sizeof(frame->bytes), &frame->len);
+	if (result == MXP_OK)
+		p->rx_count++;
+	else if (result != MXP_AGAIN && result != MXP_NOT_UP)
+		et_packet_fail(p, -EIO);
+	et_packet_refresh(p);
+	if (result == MXP_AGAIN)
+		p->tx_free = 0; /* recv's fresh service may have an unstable snapshot */
+	/* poll_wait has already registered the caller. An unsuccessful transient
+	 * must not self-wake it into immediate repoll; the periodic worker retries.
+	 * Terminal refresh/fail paths already wake, including peer NOT_UP/stop.
+	 */
+	if (result == MXP_OK)
+		wake_up_interruptible(&p->wait);
+	return result;
+}
+
 static void et_packet_progress(struct work_struct *work)
 {
 	struct et_packet *p = container_of(to_delayed_work(work), struct et_packet, work);
@@ -251,6 +284,7 @@ static ssize_t et_packet_read(struct file *file, char __user *buf, size_t count,
 	for (;;) {
 		mutex_lock(&p->lock);
 		ret = et_packet_check_live(p);
+		ret = et_packet_demand_rx(p, ret);
 		if (p->error) {
 			ret = p->error;
 			goto unlock;
@@ -369,6 +403,7 @@ static __poll_t et_packet_poll(struct file *file, poll_table *wait)
 	poll_wait(file, &p->wait, wait);
 	mutex_lock(&p->lock);
 	result = et_packet_check_live(p);
+	result = et_packet_demand_rx(p, result);
 	if (p->error || p->stopped)
 		mask = EPOLLERR | EPOLLHUP;
 	else if (result != MXP_AGAIN) {

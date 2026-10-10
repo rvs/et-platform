@@ -976,6 +976,7 @@ static int create_et_pci_dev(struct et_pci_dev **new_dev, struct pci_dev *pdev)
 	et_dev->devnum = (u8)devnum;
 	*new_dev = et_dev;
 
+	mutex_init(&et_dev->packet_lock);
 	INIT_LIST_HEAD(&et_dev->bar_region_list);
 	et_p2pdma_init(devnum);
 

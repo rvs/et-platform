@@ -41,6 +41,11 @@ et-soc1-y := et_io_loopback.o \
 	       et-soc1-pcie_loopback.o
 endif
 
+et-soc1-y += et_packet.o
+# In-tree uses the shared source; standalone/DKMS uses a verbatim export.
+MXP_INCLUDE_DIR ?= $(if $(wildcard $(src)/../et-common-libs/include/transports/mxpacket/core.h),$(src)/../et-common-libs/include,$(src)/include)
+ccflags-y += -I$(MXP_INCLUDE_DIR)
+
 all: modules
 
 modules:
@@ -58,7 +63,21 @@ help:
 show-version:
 	@echo "Current version: $(ET_MODULE_VERSION)"
 
-dkms:
+# Only packaging copies are generated here; authoritative ABI stays shared.
+MXP_HEADER_SOURCE ?= $(MODULE_DIR)/../et-common-libs/include/transports/mxpacket
+packet-headers:
+	@if test -f "$(MXP_HEADER_SOURCE)/core.h"; then \
+		mkdir -p "$(MODULE_DIR)/include/transports/mxpacket"; \
+		cp $(addprefix $(MXP_HEADER_SOURCE)/,abi.h api.h core.h discovery.h uapi.h) "$(MODULE_DIR)/include/transports/mxpacket/"; \
+	else \
+		for header in abi.h api.h core.h discovery.h uapi.h; do \
+			test -f "$(MODULE_DIR)/include/transports/mxpacket/$$header" || { echo "Set MXP_HEADER_SOURCE to the shared mxpacket directory"; exit 1; }; \
+		done; \
+		echo "Using packaged mxpacket headers"; \
+	fi
+
+.PHONY: packet-headers
+dkms: packet-headers
 	sudo dkms add .
 	sudo dkms install --force et-soc1/$(ET_MODULE_VERSION)
 	sudo modprobe et-soc1
@@ -67,7 +86,7 @@ dkms-remove:
 	-sudo modprobe -r et-soc1
 	sudo dkms remove et-soc1/$(ET_MODULE_VERSION) --all
 
-akms:
+akms: packet-headers
 	doas akms install .
 	doas modprobe et-soc1 
 

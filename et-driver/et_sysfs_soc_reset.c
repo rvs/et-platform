@@ -68,6 +68,7 @@ static ssize_t reinitiate_store(struct device *dev,
 	if (rv)
 		goto unlock_ops_reset_mutex;
 
+	et_packet_quiesce(et_dev);
 	et_dev->mgmt.is_resetting = true;
 	et_dev->ops.is_resetting = true;
 	queue_work(et_dev->reset_workqueue, &et_dev->isr_work);

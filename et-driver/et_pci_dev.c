@@ -60,6 +60,15 @@ int et_map_bar(struct et_pci_dev *et_dev, const struct et_bar_mapping *bm_info,
 		return -EINVAL;
 	}
 
+	if (!(pci_resource_flags(et_dev->pdev, bm_info->bar) & IORESOURCE_MEM) ||
+	    !bm_info->size ||
+	    bm_info->bar_offset >= pci_resource_len(et_dev->pdev, bm_info->bar) ||
+	    bm_info->size > pci_resource_len(et_dev->pdev, bm_info->bar) - bm_info->bar_offset)
+		return -ERANGE;
+
+	if (et_packet_region_conflicts(et_dev, bm_info))
+		return -EBUSY;
+
 	pci_read_config_dword(et_dev->pdev,
 			      PCI_BASE_ADDRESS_0 + bm_info->bar * 4, &bar_cfg);
 
@@ -72,9 +81,9 @@ int et_map_bar(struct et_pci_dev *et_dev, const struct et_bar_mapping *bm_info,
 			pci_iomap_range(et_dev->pdev, bm_info->bar,
 					bm_info->bar_offset, bm_info->size);
 
-	if (IS_ERR(*mapped_addr_ptr)) {
+	if (IS_ERR_OR_NULL(*mapped_addr_ptr)) {
 		dev_err(&et_dev->pdev->dev, "bar mapping failed\n");
-		return PTR_ERR(*mapped_addr_ptr);
+		return *mapped_addr_ptr ? PTR_ERR(*mapped_addr_ptr) : -ENOMEM;
 	}
 
 	return 0;

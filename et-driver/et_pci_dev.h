@@ -19,6 +19,7 @@
 #include <linux/workqueue.h>
 
 #include "et_ioctl.h"
+#include "et_packet.h"
 #include "et_sysfs.h"
 #include "et_vqueue.h"
 
@@ -168,6 +169,10 @@ struct et_pci_dev {
 #endif
 	struct pci_dev *pdev;
 	struct pci_saved_state *pstate;
+	struct et_packet *packet;
+	struct mutex packet_lock; /* serializes optional packet object lifetime */
+	bool packet_reserved; /* one-shot published; persists for binding lifetime */
+	u64 packet_start, packet_end;
 	struct dev_config cfg;
 	struct et_ops_dev ops;
 	struct et_mgmt_dev mgmt;
@@ -178,6 +183,9 @@ struct et_pci_dev {
 	struct et_sysfs_data sysfs_data;
 };
 
+/* Mapping/install paths hold their mgmt/ops init_mutex. Packet startup holds
+ * both across existing-coverage checks and reservation publication.
+ */
 int et_map_bar(struct et_pci_dev *et_dev, const struct et_bar_mapping *bm_info,
 	       void __iomem **mapped_addr_ptr);
 void et_unmap_bar(void __iomem *mapped_addr);

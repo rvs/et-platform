@@ -1,1 +1,4 @@
 KERNEL=="et-soc1*", MODE="0666"
+
+# Packet injection is privileged; do not inherit permissive mgmt/ops rules.
+KERNEL=="et*_mx_packet", MODE="0600", OWNER="root", GROUP="root"

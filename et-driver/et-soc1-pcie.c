@@ -888,6 +888,9 @@ static long esperanto_pcie_mgmt_ioctl(struct file *fp, unsigned int cmd,
 			spin_unlock(&et_dev->ops.open_lock);
 		}
 
+		if (rv == 0 && (cmd_info.flags & CMD_DESC_FLAG_ETSOC_RESET))
+			et_packet_quiesce(et_dev);
+
 		if (rv == 0)
 			rv = et_squeue_copy_from_user(
 				et_dev, true /* mgmt_dev */,
@@ -1273,6 +1276,7 @@ static pci_ers_result_t esperanto_pcie_error_detected(struct pci_dev *pdev,
 		et_dev = pci_get_drvdata(pdev);
 		if (!et_dev)
 			break;
+		et_packet_stop(et_dev);
 		et_ops_dev_destroy(et_dev, false);
 		et_mgmt_dev_destroy(et_dev, false);
 	}
@@ -1365,6 +1369,7 @@ static int create_et_pci_dev(struct et_pci_dev **new_dev, struct pci_dev *pdev)
 	et_dev->devnum = (u8)devnum;
 	*new_dev = et_dev;
 
+	mutex_init(&et_dev->packet_lock);
 	INIT_LIST_HEAD(&et_dev->bar_region_list);
 	et_p2pdma_init(devnum);
 
@@ -1476,8 +1481,17 @@ static ssize_t et_map_discovered_regions(struct et_pci_dev *et_dev,
 
 	memset(regions, 0, num_reg_types * sizeof(*regions));
 	for (i = 0; i < regs_count; i++, reg_pos += section_size) {
+		if ((size_t)(reg_pos - regs_data) > regs_size ||
+		    regs_size - (reg_pos - regs_data) < sizeof(*dir_mem_region)) {
+			rv = -EINVAL;
+			goto error_unmap_discovered_regions;
+		}
 		dir_mem_region = (struct et_dir_mem_region *)reg_pos;
 		section_size = dir_mem_region->attributes_size;
+		if (section_size < sizeof(*dir_mem_region)) {
+			rv = -EINVAL;
+			goto error_unmap_discovered_regions;
+		}
 
 		// End of region check
 		if (reg_pos + section_size > regs_data + regs_size) {
@@ -1571,14 +1585,34 @@ static ssize_t et_map_discovered_regions(struct et_pci_dev *et_dev,
 			goto error_unmap_discovered_regions;
 		}
 
+		/* Check actual assigned resource before even computing physical bounds,
+		 * including host-managed regions with no CPU IO mapping.
+		 */
+		if (dir_mem_region->bar >= PCI_STD_NUM_BARS ||
+		    !(pci_resource_flags(et_dev->pdev, dir_mem_region->bar) & IORESOURCE_MEM) ||
+		    dir_mem_region->bar_offset >= pci_resource_len(et_dev->pdev, dir_mem_region->bar) ||
+		    dir_mem_region->bar_size > pci_resource_len(et_dev->pdev, dir_mem_region->bar) -
+					  dir_mem_region->bar_offset) {
+			rv = -EINVAL;
+			goto error_unmap_discovered_regions;
+		}
+
+		bm_info.bar = dir_mem_region->bar;
+		bm_info.bar_offset = dir_mem_region->bar_offset;
+		bm_info.size = dir_mem_region->bar_size;
+		if (et_packet_region_conflicts(et_dev, &bm_info)) {
+			rv = -EBUSY;
+			goto error_unmap_discovered_regions;
+		}
+
 		// Skip BAR mapping of region if IO/P2P access is disabled by
 		// device
 		if (!dir_mem_region->access.io_access &&
 		    !dir_mem_region->access.p2p_access) {
 			regions[dir_mem_region->type].is_valid = true;
 			regions[dir_mem_region->type].io.host_phys_addr =
-				pci_resource_start(et_dev->pdev, bm_info.bar) +
-				bm_info.bar_offset;
+				pci_resource_start(et_dev->pdev, dir_mem_region->bar) +
+				dir_mem_region->bar_offset;
 			regions[dir_mem_region->type].io.mapped_baseaddr = NULL;
 			regions[dir_mem_region->type].dev_phys_addr =
 				dir_mem_region->dev_address;
@@ -1695,8 +1729,8 @@ static ssize_t et_map_discovered_regions(struct et_pci_dev *et_dev,
 				goto error_free_new_node;
 			}
 			regions[dir_mem_region->type].io.host_phys_addr =
-				pci_resource_start(et_dev->pdev, bm_info.bar) +
-				bm_info.bar_offset;
+				pci_resource_start(et_dev->pdev, dir_mem_region->bar) +
+				dir_mem_region->bar_offset;
 		} else if (dir_mem_region->access.p2p_access) {
 			if (bm_info.size != round_down(bm_info.size, SZ_2M)) {
 				dbg_msg.level = LEVEL_FATAL;
@@ -1868,7 +1902,8 @@ int et_mgmt_dev_init(struct et_pci_dev *et_dev, u32 timeout_secs,
 
 	// DIR size sanity check
 	dir_size = ioread16(&dir_mgmt_mem->total_size);
-	if (!dir_size && dir_size > DIR_MAPPINGS[IOMEM_R_DIR_MGMT].size) {
+	if (dir_size < sizeof(*dir_mgmt) + sizeof(*dir_vq_mgmt) ||
+	    dir_size > DIR_MAPPINGS[IOMEM_R_DIR_MGMT].size) {
 		dbg_msg.level = LEVEL_FATAL;
 		dbg_msg.desc = "Invalid DIRs total size!";
 		sprintf(dbg_msg.syndrome,
@@ -2022,6 +2057,10 @@ int et_mgmt_dev_init(struct et_pci_dev *et_dev, u32 timeout_secs,
 	/*
 	 * Parse and save vqueue information from DIRs
 	 */
+	if (dir_data + dir_size - dir_pos < sizeof(*dir_vq_mgmt)) {
+		rv = -EINVAL;
+		goto error_free_dir_data;
+	}
 	dir_vq_mgmt = (struct et_mgmt_dir_vqueue *)dir_pos;
 	section_size = dir_vq_mgmt->attributes_size;
 
@@ -2276,7 +2315,8 @@ int et_ops_dev_init(struct et_pci_dev *et_dev, u32 timeout_secs,
 
 	// DIR size sanity check
 	dir_size = ioread16(&dir_ops_mem->total_size);
-	if (!dir_size && dir_size > DIR_MAPPINGS[IOMEM_R_DIR_OPS].size) {
+	if (dir_size < sizeof(*dir_ops) + sizeof(*dir_vq_ops) ||
+	    dir_size > DIR_MAPPINGS[IOMEM_R_DIR_OPS].size) {
 		dbg_msg.level = LEVEL_FATAL;
 		dbg_msg.desc = "Invalid DIRs total size!";
 		sprintf(dbg_msg.syndrome,
@@ -2367,6 +2407,10 @@ int et_ops_dev_init(struct et_pci_dev *et_dev, u32 timeout_secs,
 	/*
 	 * Parse and save vqueue information from DIRs
 	 */
+	if (dir_data + dir_size - dir_pos < sizeof(*dir_vq_ops)) {
+		rv = -EINVAL;
+		goto error_free_dir_data;
+	}
 	dir_vq_ops = (struct et_ops_dir_vqueue *)dir_pos;
 	section_size = dir_vq_ops->attributes_size;
 
@@ -2676,6 +2720,7 @@ static void uninit_et_pci_dev(struct et_pci_dev *et_dev, bool miscdev_destroy)
 {
 	struct pci_dev *pdev = et_dev->pdev;
 
+	et_packet_stop(et_dev);
 	et_ops_dev_destroy(et_dev, miscdev_destroy);
 	et_mgmt_dev_destroy(et_dev, miscdev_destroy);
 
@@ -2826,6 +2871,8 @@ static int esperanto_pcie_probe(struct pci_dev *pdev,
 	}
 	INIT_WORK(&et_dev->isr_work, et_reset_isr_work);
 
+	/* PCI/MSI and legacy interfaces are ready before optional discovery. */
+	et_packet_start(et_dev);
 	return rv;
 
 error_sysfs_remove_file:
@@ -2863,6 +2910,7 @@ static void esperanto_pcie_remove(struct pci_dev *pdev)
 	cancel_work_sync(&et_dev->isr_work);
 	destroy_workqueue(et_dev->reset_workqueue);
 
+	et_packet_remove(et_dev);
 	uninit_et_pci_dev(et_dev, true);
 	et_sysfs_remove_files(et_dev);
 	et_sysfs_remove_groups(et_dev);

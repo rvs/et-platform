@@ -30,6 +30,7 @@ logs and the device-API namespace link go outside the repository.** No installed
   and simulated stuck candidate load→reset→default-SKIP zero-risky-access path.
   Valid arm works with Vault disabled/failed, with no Vault/DMA calls; metadata
   and DIR ID words exactly match the token. Missing/zero ID fails before probing.
+  Golden vectors pin leading-zero bytes, unsigned high bits and four-word order.
 * `generate-stop.py` combines the actual STOP body with actual firmware helpers:
   unclaimed OFFER preserved byte-for-byte, claim revoked before reset, late
   partial claim revoked after reset, reset/cache error latch, no queue clears.

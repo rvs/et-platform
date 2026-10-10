@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Offline packet qualification tree. Not a firmware readiness attestation!
+// The driver rejects this tree until trusted firmware supplies /chosen bootstrap.
+#ifndef BOOTARGS
+#define BOOTARGS "earlycon=sbi console=ttyS0,115200n8 no4lvl maxcpus=1"
+#endif
+#include "etsoc1-maxion-linux.dts"
+
+/ {
+	packet@30001000 {
+		compatible = "esperanto,maxion-packet-v1";
+		reg = <0 0x30001000 0 0x1000>;
+		status = "okay";
+	};
+};

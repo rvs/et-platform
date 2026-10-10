@@ -30,6 +30,11 @@ class DeviceTreeTests(unittest.TestCase):
         )
         return [int(cell, 16) for cell in text.split()]
 
+    def nodes(self):
+        return subprocess.check_output(
+            ["dtc", "-I", "dtb", "-O", "dts", str(self.dtb)], text=True
+        )
+
     def check_shared_hardware(self):
         expected = []
         for cpu in range(4):
@@ -61,6 +66,26 @@ class DeviceTreeTests(unittest.TestCase):
             ["fdtget", "-t", "s", str(self.dtb), "/chosen", "bootargs"], text=True
         ).strip()
         self.assertEqual(bootargs, "earlycon=sbi console=ttyS0,115200n8 no4lvl")
+        self.assertNotIn("maxion-packet", self.nodes())
+        self.assertNotIn("packet@30001000", self.nodes())
+
+    def test_packet_tree_requires_external_bootstrap(self):
+        self.compile(HERE / "etsoc1-maxion-packet.dts",
+                     "-DINITRD_START=0x8610000000", "-DINITRD_END=0x861018b000")
+        self.check_shared_hardware()
+        self.assertEqual(self.cells("/memory@8600000000", "reg"),
+                         [0x86, 0, 0, 0x40000000])
+        self.assertEqual(self.cells("/packet@30001000", "reg"),
+                         [0, 0x30001000, 0, 0x1000])
+        bootargs = subprocess.check_output(
+            ["fdtget", "-t", "s", str(self.dtb), "/chosen", "bootargs"], text=True
+        ).strip()
+        self.assertEqual(bootargs,
+                         "earlycon=sbi console=ttyS0,115200n8 no4lvl maxcpus=1")
+        # A static opt-in DT is NOT readiness evidence and must not bypass the
+        # driver's pre-MMIO bootstrap rejection.
+        self.assertNotIn("esperanto,mxpacket-page-initialized", self.nodes())
+        self.assertNotIn("esperanto,mxpacket-fw-id", self.nodes())
 
 
 if __name__ == "__main__":

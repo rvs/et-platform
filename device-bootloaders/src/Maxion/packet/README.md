@@ -1,11 +1,15 @@
-# Maxion packet userspace tools (opt-in, offline-tested)
+# Maxion packet userspace tools (opt-in)
 
 This directory owns only tools/documentation/build inputs. It does not modify
 firmware, the drivers, DT/initramfs builders, networking, or the working baseline.
 It uses the single shared `et-common-libs/include/transports/mxpacket/{abi,api,uapi}.h`,
 including `MXP_IOC_GET_INFO` and its fixed 192-byte structure. There is no private
-ioctl or transport ABI. Hardware deployment remains the parent's responsibility;
-no hardware operation was performed to develop/test these utilities.
+ioctl or transport ABI. Builds/tests never deploy or activate hardware.
+An authorized October 10, 2026 run qualified a **single-core, single-card**
+packet/IP path; see
+[hardware evidence and scope](../../../doc/Maxion/MailboxPacketHardwareQualification.md).
+Future deployments still require exclusive ownership and the reviewed
+firmware/bootstrap/recovery gates below.
 
 ## Build and package, without touching the baseline
 
@@ -64,7 +68,9 @@ only a minimum packet fits, not1500 bytes, so unsuccessful writes are throttled
 rather than busy-spinning. On the guest, echo/server/bridge deadlines and elapsed
 values **are provisional** while the DT timebase is known to be about2.5x wrong.
 Use generous guest timeouts and supervision from the actual host until calibrated;
-guest CLOCK_MONOTONIC is not independent wall-clock evidence. Only actual
+guest CLOCK_MONOTONIC is not independent wall-clock evidence. The canonical
+DT now uses the host-validated 9,330,000-Hz value; the 2.5x warning applies to
+historical 3,733,333-Hz DTs. Revalidate clocks for other configurations. Only actual
 HOST-client timestamps/time intervals are wall-clock evidence in this setup.
 A deadline is a local test stop condition, not proof of peer loss or card fault.
 No session reset, direct SRAM access, index manipulation or clock calibration
@@ -218,28 +224,35 @@ does not open `/dev/net/tun`. No VNET_HDR means GSO packets are not supported.
 The bridge does not fragment IP, implement NAT, or protect against hostile IP
 traffic; keep it in an isolated network namespace, with approved device access.
 
-**Unexecuted operator sketch, after separately approving network testing:**
+**Alternative iproute2 operator sketch, after approving network testing:**
 On each Linux endpoint, a root operator creates a new isolated namespace and a
 persistent TUN, manually sets MTU and test-only addresses/link state, then runs
 the bridge *inside* that namespace. Example host side (choose unique names):
 
 ```sh
 ip netns add mxpacket-test
+ip netns exec mxpacket-test sysctl -qw net.ipv6.conf.all.disable_ipv6=1 \
+    net.ipv6.conf.default.disable_ipv6=1 net.ipv4.ip_forward=0
 ip netns exec mxpacket-test ip tuntap add dev mxp0 mode tun
 ip netns exec mxpacket-test ip link set dev mxp0 mtu 1500
-ip netns exec mxpacket-test ip addr add 192.0.2.1/30 dev mxp0
+ip netns exec mxpacket-test ip addr add 192.0.2.1/32 peer 192.0.2.2/32 dev mxp0
 ip netns exec mxpacket-test ip link set dev mxp0 up
 ip netns exec mxpacket-test mxp-tun --device "$PACKET_DEVICE" --tun mxp0 \
     --mtu 1500 --duration-ms 60000
 ```
 
-On the guest use a similarly isolated namespace/TUN with `192.0.2.2/30`; the
-connected test-prefix route follows that explicit address operation. Do **not**
+On the guest use a similarly isolated namespace/TUN with `192.0.2.2/32` and
+peer `192.0.2.1/32`; the peer route follows that explicit address operation. Do **not**
 add a default route, veth uplink, NAT, forwarding or host-interface changes.
 Guest packaging must supply a namespace-capable `ip` utility and kernel
 CONFIG_NET_NS plus CONFIG_TUN for this optional namespace recipe; the raw tools
 require neither. If these are absent, leave networking inactive until reviewed
-packaging/kernel changes exist. The agent does not change guest config here.
+packaging/kernel changes exist. The supplied BusyBox lacks `ip netns`,
+`ip tuntap` and UDP `nc`. The qualified alternative used `unshare -n`, a pinned
+namespace fd and `nsenter -F`, with **nonpersistent TUNs created by the bridges**.
+Verify the entered namespace, interfaces and routes before IP traffic; never
+fall back to the primary namespace. See the hardware evidence for that sequence
+and [qualification tools](qualification/README.md) for bounded API/UDP/TCP tests.
 After stopping the bridges, the operator deletes only the test namespaces/TUNs.
 No such command is run by make, tests, packaging, or help.
 
@@ -268,16 +281,23 @@ warns shutdown may already have completed: there is no rollback. The synchronous
 ioctl/worker drain is kernel-controlled, not a hard user timeout; supervise both
 host and guest operations from the host and do not proceed on ambiguous failure.
 
-**Unexecuted parent maintenance outline, after explicit ownership approval:**
+**Maintenance ordering, after explicit ownership approval:**
 
 1. Stop/finish packet applications and TUN bridges; their close alone does not
    stop the kernel workers. Resolve the single-open owner before issuing the
    explicit command, or deliberately use an inherited existing fd.
-2. On the guest run `mxpctl quiesce --device /dev/et_mx_packet` and save/inspect
-   its receipt, with generous guest time bounds plus host supervision. On the
-   host run `mxpctl quiesce --device "$PACKET_DEVICE"` and save/inspect its own
-   receipt. Require confirmed local worker shutdown on **both** endpoints;
-   neither one receipt nor a peer HUP substitutes for the other driver shutdown.
+2. **Acquire and retain the host fd before quiescing the guest.** In one
+   persistent host shell, run `exec 9<>"$PACKET_DEVICE"` and
+   `mxpctl status --fd 9`; inspect healthy UP/UP and empty receive state.
+   Then on the guest run `mxpctl quiesce --device /dev/et_mx_packet` and inspect
+   its successful receipt. Back in the **same host shell**, run
+   `mxpctl quiesce --fd 9`, inspect that receipt, then `exec 9>&-`.
+   Optional idempotence checks also use fd9 **before** closing it.
+   Separate SSH invocations do not preserve that shell's fd.
+   A new host open after guest QUIESCING can return **EPIPE**: do not use
+   `quiesce --device` at that point. Require confirmed local worker shutdown on
+   **both** endpoints; neither one receipt nor peer HUP substitutes for the
+   other driver shutdown. This held-fd ordering passed on the board.
 3. Only then may the parent proceed with the separately approved DM STOP/OTA
    maintenance sequence, including its UART/ownership/memory/drain prerequisites.
    This tool never runs DM, OTA, reset or hardware guards.
@@ -293,7 +313,7 @@ and maintenance sequencing remain parent/guest-owner responsibilities.
 
 `mxpctl bootstrap --device PATH --output NEWFILE [--timeout-ms N]` now supplies
 that trusted-lab handoff. This is **not** a live boot/hardware authorization;
-parent is still blocked on UART ownership and is the sole hardware operator.
+the operator must independently establish UART and exclusive card ownership.
 Only explicit `--device` with a character fd and successful shared GET_INFO is
 accepted. No `--fd`, socket, JSON, old DTS, stdin/stdout, raw-timer/TUN options,
 seed-input, or production TEST_ONLY bypass exists. It neither maps/probes SRAM
@@ -398,9 +418,9 @@ progress/MTU rejection, and7 bootstrap groups (including37 invalid snapshots and
 explicit-quiesce receipt/idempotence/error/default-no-quiesce checks. These prove
 userspace flow only. **Never infer hardware throughput, latency, timer accuracy
 or silicon ordering from mock tests or their local timing counters.** Static RISC-V outputs
-are compile/link-inspected; they have not run on Maxion.
+were also executed on Maxion in the bounded hardware run linked above.
 
-Still required from the sole parent hardware operator: UART handoff and
+Required for each new hardware deployment: UART handoff and
 exclusive maintenance ownership; reviewed mapping/discovery/firmware feature
 build and cold-recovery procedure; trusted fresh guest bootstrap; built host/
 guest drivers and dedicated initramfs packaging; real whole-packet/status/

@@ -79,8 +79,15 @@ the one-shot local reservation also rejects later ops/MM rediscovery coverage. D
 
 The kernel owns the session and nonce, not the file descriptor. Closing/reopening
 never resets SRAM indices, identities or sequence numbers; the eight-packet
-local RX FIFO also survives client reopen. A 2-ms bounded worker services RX,
-handshake and credits independently of transmit fullness and user-copy stalls.
+local RX FIFO also survives client reopen. A bounded worker services RX,
+handshake and credits independently of transmit fullness and user-copy stalls,
+requesting a 2-ms jiffy-based delay (not a precise 2-ms period).
+Read/poll can additionally fetch **one** pending record into an empty local
+FIFO after fresh successful validation. The unchanged core repeats every
+generation/header/CRC check and completion barrier before accepting it.
+This is prefetch, not userspace delivery: short/failed reads retain that packet.
+Transient failed demand attempts do not self-wake poll; the unchanged worker
+supplies future retry/credit progress. No busy loop, timer or ABI was added.
 Only aligned `ioread32`/`iowrite32` touch the page. Full barriers and immutable
 same-page readback are used for publication completion; real PCIe/NoC ordering
 still needs silicon evidence, not just these software tests.

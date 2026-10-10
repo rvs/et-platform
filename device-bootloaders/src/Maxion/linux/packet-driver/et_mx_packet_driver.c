@@ -133,13 +133,50 @@ static void mxp_refresh(struct mxp_device *d)
 		mxp_set_fault(d, -EPIPE);
 }
 
-static void mxp_validate(struct mxp_device *d)
+static int mxp_validate(struct mxp_device *d)
 {
+	int result = MXP_NOT_UP;
+
 	if (!d->stopping && !d->fault && d->attached) {
-		if (mxp_service(&d->core) == MXP_FAULTED)
+		result = mxp_service(&d->core);
+		if (result == MXP_FAULTED || result == MXP_INVALID)
 			mxp_set_fault(d, -EIO);
 		mxp_refresh(d);
 	}
+	return result;
+}
+
+/* io_lock held, immediately after fresh validation. A successful RX hint only
+ * permits one recv into an EMPTY FIFO; recv still freshly validates generation,
+ * header, CRC and copy-before-credit. No loop/kick: periodic worker unchanged.
+ */
+static int mxp_demand_rx(struct mxp_device *d, int result)
+{
+	struct mxp_local_packet *p;
+	mxp_u32 length;
+
+	if (result != MXP_OK || d->stopping || d->fault || !d->attached ||
+	    !d->up || d->rx_count || !d->status.rx_used)
+		return result;
+	p = &d->rx[d->rx_head];
+	result = mxp_recv(&d->core, p->data, sizeof(p->data), &length);
+	if (result == MXP_OK) {
+		p->length = length;
+		d->rx_count++;
+	} else if (result != MXP_AGAIN && result != MXP_NOT_UP) {
+		mxp_set_fault(d, -EIO);
+	}
+	mxp_refresh(d);
+	/* Notify committed RX (and freshly validated TX credits), not a transient
+	 * attempt: poll_wait already registered this caller, so waking on AGAIN
+	 * could create immediate unbounded repolls. The unchanged worker supplies
+	 * future retries/credit wakes; terminal refresh/fault paths already wake.
+	 */
+	if (result == MXP_OK) {
+		d->progress++;
+		wake_up_interruptible(&d->wait);
+	}
+	return result;
 }
 
 static void mxp_worker(struct work_struct *work)
@@ -264,9 +301,15 @@ static ssize_t mxp_read(struct file *file, char __user *buf, size_t count, loff_
 			result = -ERESTARTSYS;
 			break;
 		}
-		mxp_validate(d);
+		result = mxp_validate(d);
+		result = mxp_demand_rx(d, result);
 		if (d->stopping || d->fault || !d->up) {
 			result = d->stopping ? d->stop_error : d->fault ? d->error : -ENOTCONN;
+			mutex_unlock(&d->io_lock);
+			break;
+		}
+		if (result == MXP_AGAIN) {
+			result = -EAGAIN;
 			mutex_unlock(&d->io_lock);
 			break;
 		}
@@ -286,9 +329,11 @@ static ssize_t mxp_read(struct file *file, char __user *buf, size_t count, loff_
 				break;
 			}
 			mutex_lock(&d->io_lock);
-			mxp_validate(d);
+			result = mxp_validate(d);
 			if (d->fault || d->stopping) {
 				result = d->stopping ? d->stop_error : d->error;
+			} else if (result == MXP_AGAIN) {
+				result = -EAGAIN; /* retain packet on unstable validation */
 			} else {
 				d->rx_head = (d->rx_head + 1) % MXP_RX_SLOTS;
 				d->rx_count--;
@@ -380,13 +425,15 @@ static __poll_t mxp_poll(struct file *file, poll_table *wait)
 {
 	struct mxp_device *d = file->private_data;
 	__poll_t result = 0;
+	int live;
 
 	poll_wait(file, &d->wait, wait);
 	mutex_lock(&d->io_lock);
-	mxp_validate(d);
+	live = mxp_validate(d);
+	live = mxp_demand_rx(d, live);
 	if (d->stopping || d->fault)
 		result = EPOLLERR | EPOLLHUP;
-	else if (d->up) {
+	else if (d->up && live == MXP_OK) {
 		if (d->rx_count)
 			result |= EPOLLIN | EPOLLRDNORM;
 		/* Poll promises room for a minimum packet, not necessarily MTU-sized. */

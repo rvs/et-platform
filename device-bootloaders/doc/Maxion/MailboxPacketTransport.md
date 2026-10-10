@@ -6,6 +6,9 @@ hardware access or live test.**
 This follows the [phase-1 coherency audit](CacheCoherencyFeasibility.md).
 Here “guest” means Linux running on physical Maxion cores, not a VM.
 
+For the staged work, acceptance criteria and hardware-approval boundary, see
+the [implementation plan](MailboxPacketImplementationPlan.md).
+
 ## Recommendation
 
 **Start with the dedicated 4-KiB PC-MX mailbox alone, containing two

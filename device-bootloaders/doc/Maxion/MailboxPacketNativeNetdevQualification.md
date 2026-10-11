@@ -191,8 +191,9 @@ from argv; intentional post-fence loss is not an integrity trial.
 Remaining evidence boundaries include post-run rather than continuous remote
 binary hashing, no deterministic source-to-deployed-binary rebuild, and no full
 guest feature-name receipt in Boot B. Primary-network equality and private-file
-restoration are operator checks under recorded strict scripts; the offline
-auditor did not inspect private bytes or independently observe hardware.
+restoration were operator checks under recorded strict scripts. The original
+primary-network snapshots also passed independent offline replay; the auditor
+did not inspect private bytes or independently observe hardware.
 
 ## Final handoff and remaining limits
 

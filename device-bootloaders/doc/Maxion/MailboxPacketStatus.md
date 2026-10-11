@@ -44,6 +44,17 @@ The tested native-capable host module `d44f202…` is installed default off;
 See that report for exact artifacts, high idle-poll CPU cost and limits.
 Earlier qualified sources/artifacts remain preserved.
 
+**Subsequent user-requested live session, October 10, 2026 at 22:10:38 PDT:**
+Maxion Linux was freshly booted and **left running** with native IPv4:
+guest `192.0.2.2` → host `192.0.2.1` in host namespace `maxion-user`.
+Both-direction ping passed, primary host networking was unchanged, and UART
+readers were released. The host native/packet parameters are now `Y/Y` for this
+binding; retained control owners remain available for coordinated fencing.
+The [user-session handoff](MailboxPacketNativeUserSession.md) has console,
+ping and shutdown instructions. **No SDK allocation, OTA, reset or competing
+boot while this session owns card memory.** Earlier stopped-state snapshots
+above are historical, not the state left by this later request.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

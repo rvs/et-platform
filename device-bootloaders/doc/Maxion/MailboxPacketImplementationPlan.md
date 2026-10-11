@@ -11,7 +11,9 @@ and opt-in adaptive TUN polling without changing the wire ABI or weakening
 validation, retention, ordering or shutdown guarantees. Larger storage and
 notifications remain separate work. The subsequent
 [native-netdev prototype](MailboxPacketNativeNetdev.md) is implemented opt-in
-on both endpoints and tested/built offline, **not deployed or hardware-qualified**.
+on both endpoints; after offline testing, its
+[separate hardware run](MailboxPacketNativeNetdevQualification.md) qualified
+bounded one-board/one-CPU IPv4 operation and a default-off/stopped handoff.
 The [next-performance proposal](MailboxPacketPerformanceNext.md) ranks these
 larger changes and records an offline I/O-operation census; it is not an
 implementation, qualification result or authorization for hardware access.
@@ -373,10 +375,10 @@ network bridge is replaceable; it does not own the ring ABI.
 packet/IP link** within the tested bounds.
 
 Four-core operation is a separate qualification because the LR/probe SMP
-erratum remains. Only after v1 measurements should we consider a native
-guest netdev, allocated notification interrupts, batching or a separately
-reserved SCP pool. Each introduces a new review; none is required for the
-minimum packet API.
+erratum remains. Native host/guest netdev work followed the v1 measurements
+and has its own bounded qualification above. Allocated notification interrupts,
+further batching or a separately reserved SCP pool still require new reviews;
+none is required for the minimum packet API.
 
 ## Suggested commit boundaries
 

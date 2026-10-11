@@ -7,6 +7,10 @@ measured goodput/idle CPU cost and a default-off/stopped handoff. This design
 document's offline evidence below remains historical, not a replacement for
 that report's exact artifacts, limits and current deployment snapshot.
 
+The later [user-session handoff](MailboxPacketNativeUserSession.md) records a
+fresh native link intentionally left running for interactive ping, with its
+own timestamp, console access and retained-control shutdown instructions.
+
 This implements candidate 1 of the
 [next-performance proposal](MailboxPacketPerformanceNext.md): a native Linux
 network interface at each endpoint, with no userspace TUN bridge. It does not

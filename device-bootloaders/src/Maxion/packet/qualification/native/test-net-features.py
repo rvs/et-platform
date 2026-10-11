@@ -126,4 +126,3 @@ summary = dict(checks=checks, model_mode="sanitize" if options.sanitize else "ho
                actual_interface_or_ethtool_queries="NOT RUN")
 (OUT / "features-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(json.dumps(summary))
-

@@ -198,3 +198,45 @@ Public evidence is located via
 These are bounded single-core development results, not throughput, SMP,
 arbitrary networking or restart/reset-safety certification. Integration here
 performed local builds/tests only; no SSH, UART, guard or hardware access.
+
+## Native control and read-only features (separate explicit opt-in)
+
+The [native probes](native/README.md) are separate from the frozen raw/echo,
+IP and bandwidth tools above. Their production C/header bytes are retained
+verbatim and pinned in `native/SOURCE_SHA256SUMS`; the existing `SHA256SUMS`
+and frozen qualification sources are unchanged. No custom namespace mover or
+parent-only orchestration code is included.
+
+From the packet directory, with a new output tree:
+
+```
+make OUT=/absolute/new/output native-hardware-tools
+make OUT=/absolute/new/output native-qualification-test
+make OUT=/absolute/new/output native-qualification-test-sanitize
+```
+
+Host static paths:
+`OUT/qualification/native/host/{mxp-native-check,mxp-net-features}`.
+Guest static paths:
+`OUT/qualification/native/rv64/{mxp-native-check,mxp-net-features}`.
+These targets do not change `all`, `hardware-tools`, `initramfs-inputs` or
+existing test dependencies; no target silently packages/deploys/runs live
+probes. TEST_ONLY models stay in separate test-only binaries, never production.
+
+Parent-only native control syntax:
+`mxp-native-check --device /verified/absolute/control/path --role host|guest`.
+Require exclusive healthy native UP/UP ownership and no unrelated traffic.
+This is a **control-only**, ready=0, EBUSY/no-readiness/close-reopen probe,
+not the raw packet/echo checker. Full PASS is exit0 and ok:true/gate_mask:63 with the
+fixed complete syscall coverage. No QUIESCE/reset/network setup/auto-retry.
+The separate `mxp-net-features --interface mxp0` must run inside the parent's
+already verified isolated namespace and makes **no feature writes**.
+It records native DEFAULT software features, without forcing historical
+raw/TUN offload settings or claiming matched-policy throughput.
+
+The parent reports actual healthy native gate63 on both endpoints and feature
+reads on both endpoints passed. Those receipts and all hardware observations
+remain parent-owned; this integration performed only offline builds/models.
+The separate [native hardware report](../../../../doc/Maxion/MailboxPacketNativeNetdevQualification.md)
+records exact deployed artifacts, measurements and handoff. See the native README for finite coverage,
+observable-vs-instrumented limits and explicit RV64 execution gaps.

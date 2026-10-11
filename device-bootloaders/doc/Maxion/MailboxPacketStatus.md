@@ -55,6 +55,13 @@ ping and shutdown instructions. **No SDK allocation, OTA, reset or competing
 boot while this session owns card memory.** Earlier stopped-state snapshots
 above are historical, not the state left by this later request.
 
+**October 11, 2026 at 11:37:27 PDT:** [key-only SSH](MailboxPacketNativeSsh.md)
+was added to that same live session, without reboot or packet/kernel changes.
+`sudo ssh-maxion` on esperanto-soc5 provides an authenticated shell and command
+execution through the existing isolated link. Interactive PTY, negative auth/
+forwarding checks and a small legacy-SCP roundtrip passed; both packet controls
+remain retained and healthy. Linux/SSH were left running for the user.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

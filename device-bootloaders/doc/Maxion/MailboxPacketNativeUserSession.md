@@ -7,6 +7,11 @@ This supersedes the earlier 18:14 stopped-state snapshot, not its historical
 [qualification evidence](MailboxPacketNativeNetdevQualification.md).
 This is a dated observation, not a continuing-state guarantee or a memory lock.
 
+**October 11 SSH addition:** the same running session now also supports
+`sudo ssh-maxion` from esperanto-soc5, with key-only authentication and a pinned
+host key. See [SSH access and handoff](MailboxPacketNativeSsh.md). No reboot
+was performed; the original serial PID1/control owner remains intact.
+
 ## Use the link
 
 On **esperanto-flash**, attach to the now-free Maxion UART:

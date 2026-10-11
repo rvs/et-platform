@@ -135,6 +135,12 @@ ttyUSB1/2/3. Linux was deliberately left running for the user, **not restored to
 hello**. Evidence: `/var/lib/shelley/work/logs/mxlinux-user-session.V8uDaC/`.
 This records that handoff, not a persistent lock or a guarantee of current state.
 
+For the later native-IP user session, [SSH access](../../../doc/Maxion/MailboxPacketNativeSsh.md)
+was added on October 11 without reboot: `sudo ssh-maxion` on esperanto-soc5.
+That key-only, isolated development setup is runtime RAM state, not a default
+initramfs service. Its original serial/control owner and exclusive-memory/
+coordinated-shutdown requirements remain in force.
+
 ## What fixed the failures
 
 ### PLIC logical targets are not address-indexed contexts

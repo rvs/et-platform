@@ -263,5 +263,8 @@ unregisters the helper before mappings/object release.
 
 See [PacketDriver.md](PacketDriver.md) for mode/lifetime details and offline
 frontend/overlay tests. Native behavior is not part of the earlier raw/TUN
-hardware qualification. This option grants no hardware/deployment authorization
+hardware qualification; the separate
+[native run](../../../doc/Maxion/MailboxPacketNativeNetdevQualification.md)
+records two fresh one-CPU IPv4 sessions, measured goodput/CPU cost and safe
+default-off handoff. This option grants no future hardware/deployment authorization
 and does not relax bootstrap, seed secrecy, recovery or memory-ownership gates.

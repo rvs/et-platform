@@ -1,6 +1,7 @@
 # More aggressive Maxion transport performance work
 
-**October 10, 2026 — proposal, not implemented or hardware-qualified.**
+**October 10, 2026 — original proposal.** It was not an implementation or
+hardware qualification; see the subsequent candidate-1 status below.
 Follow-up to [measured v1 performance](MailboxPacketPerformance.md).
 Only source inspection, an offline operation census and documentation were
 performed for this proposal. No hardware was accessed and no production code
@@ -9,8 +10,9 @@ observed state, not a newly verified live state.
 
 Subsequent work implements candidate 1 as an
 [opt-in native-netdev prototype](MailboxPacketNativeNetdev.md), with offline
-tests/builds only. That does not qualify hardware performance or implement
-the other candidates below.
+tests/builds followed by [bounded native hardware qualification](MailboxPacketNativeNetdevQualification.md).
+That report, not this original proposal, records measured performance and
+idle-CPU cost. The other candidates below remain separate/unimplemented.
 
 ## Why another CRC or sleep change is not the main opportunity
 

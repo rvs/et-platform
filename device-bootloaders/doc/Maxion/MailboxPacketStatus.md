@@ -29,12 +29,20 @@ changed. This supersedes the older handoff's installed-module snapshot below,
 not its historical evidence. See the report for exact artifacts, rejected
 experiments, finite measurement limits and cleanup evidence.
 
-The subsequent [native IP netdev prototype](MailboxPacketNativeNetdev.md)
+The subsequent [native IP netdev implementation](MailboxPacketNativeNetdev.md)
 adds opt-in host and guest kernel network interfaces, bypassing the userspace
 TUN bridge while retaining the unchanged v1 core and default raw mode.
-Its builds and software tests are offline only: no new deployment,
-throughput result, physical qualification or live hardware-state assertion
-is made. The earlier qualified sources/artifacts remain preserved.
+After initial offline testing, its separately authorized
+[hardware qualification](MailboxPacketNativeNetdevQualification.md) passed
+two fresh single-CPU IPv4 boots, 144 MiB of verified TCP traffic, administrative
+and control-fd lifecycle tests, and bounded retained-fd PCI unbind.
+The last operator confirmation is **October 10, 2026 at 18:14:12 PDT**:
+Maxion stopped, unarmed/default-SKIP, both opt-ins `N`, no packet/native endpoint,
+SDK code-loading 3/3 PASS, unchanged primary networking and free UARTs.
+The tested native-capable host module `d44f202…` is installed default off;
+`a1e16…` is backed up, firmware/DKMS source registration unchanged.
+See that report for exact artifacts, high idle-poll CPU cost and limits.
+Earlier qualified sources/artifacts remain preserved.
 
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
@@ -84,7 +92,7 @@ are not claimed here.
 | Host endpoint | `et-driver/et_packet*.{c,h}` | Existing PCI owner, dedicated UC mapping, privileged packet device and safe teardown |
 | Guest endpoint | `src/Maxion/linux/packet-driver/` | Built-in platform driver with external bootstrap checks before page access |
 | Guest integration | `src/Maxion/linux/` | Reproducible overlay, separate packet DT, optional static-tool initramfs packaging |
-| Native IP frontend (offline prototype) | Shared `transports/mxpacket/netdev.h`, host/guest opt-ins | Bounded kernel packet pump, raw-IP netdev and control-only fd; not hardware-qualified |
+| Native IP frontend | Shared `transports/mxpacket/netdev.h`, host/guest opt-ins | Bounded kernel packet pump, raw-IP netdev/control fd; bounded single-board/one-CPU IPv4 qualification |
 | Applications | `src/Maxion/packet/` | Packet tests, live bootstrap producer, raw timer sampling and an explicitly activated TUN bridge |
 
 Paths in the last three rows are relative to `device-bootloaders`.

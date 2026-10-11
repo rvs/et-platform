@@ -128,7 +128,7 @@ GET_INFO remains available only on an already-open fd. Recovery is the existing
 coordinated cold firmware/card reset + driver re-probe. The ioctl itself performs
 no reset or reattachment and does not authorize hardware maintenance.
 
-### Experimental native IP netdev (unqualified, opt-in)
+### Experimental native IP netdev (opt-in)
 
 Read-only module parameters `mx_packet=1 mx_packet_netdev=1` select a native
 `etmx%d` interface instead of raw packet-byte I/O for that binding. The existing
@@ -138,8 +138,10 @@ still apply; `mx_packet_netdev` alone does nothing. Mode cannot change at runtim
 interval (default 250, accepted range 50–10000); it does not alter raw-mode
 scheduling. A kernel without networking support cannot create this endpoint.
 
-This is an **experimental, hardware-unqualified implementation**, not evidence
-of lower latency, higher throughput or any measured gain. The shared helper
+This is an **experimental implementation**. The October 10, 2026
+[native hardware run](../device-bootloaders/doc/Maxion/MailboxPacketNativeNetdevQualification.md)
+records bounded single-board/single-guest-CPU IPv4 results and substantial
+idle-poll CPU cost, not general performance or production guarantees. The shared helper
 provides a point-to-point `ARPHRD_NONE` IPv4/IPv6 interface with no Ethernet
 headers and an MTU ceiling of 1500. Hardware offloads are not advertised;
 generic Linux software GSO/GRO features may still appear. Netpoll is unsupported.
@@ -170,11 +172,13 @@ The existing coordinated cold recovery and both-endpoint maintenance rules
 still apply. No native hardware qualification is claimed by the historical raw
 deployment observations below.
 
-Offline compilation against local Linux 6.8 headers does **not** establish
-compatibility with the production host's
-`5.15.140-release-94a7f6a-81353a4` kernel. Matching production headers were not
-available for this integration's offline build checks; native support on that
-kernel still requires an exact-header build and separate qualification.
+The initial local Linux 6.8 build was not a production-host artifact.
+The subsequent hardware run built/loaded the exact
+`5.15.140-release-94a7f6a-81353a4` module on the host and installed the tested
+binary **default off**, preserving the former binary. GCC9.4 versus the kernel's
+GCC11.4 warning is recorded. DKMS source registration was not updated; future
+managed rebuilds require matching reviewed sources/headers. Other kernels/
+boards still require their own build and qualification.
 
 ### Build/package dependency and offline tests
 

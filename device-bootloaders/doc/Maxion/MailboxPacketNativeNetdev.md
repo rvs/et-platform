@@ -1,7 +1,11 @@
-# Native Maxion/host IP interfaces — offline prototype
+# Native Maxion/host IP interfaces
 
-**October 10, 2026: implemented and tested offline; not deployed or
-hardware-qualified. No native-mode throughput result is claimed.**
+**October 10, 2026: initially implemented and tested offline.** The subsequent
+[hardware run](MailboxPacketNativeNetdevQualification.md) now supplies bounded
+single-board, single-CPU IPv4 qualification, 144 MiB of verified TCP traffic,
+measured goodput/idle CPU cost and a default-off/stopped handoff. This design
+document's offline evidence below remains historical, not a replacement for
+that report's exact artifacts, limits and current deployment snapshot.
 
 This implements candidate 1 of the
 [next-performance proposal](MailboxPacketPerformanceNext.md): a native Linux
@@ -34,7 +38,7 @@ configuration has **CONFIG_IPV6=n**. This build is therefore IPv4-only at the
 guest network stack; IPv6 operation requires a separate configuration/build
 and qualification, not merely assigning an address.
 
-For a future already-authorized, bootstrapped deployment, the corresponding
+For an already-authorized, freshly bootstrapped deployment, the corresponding
 configuration would be ordinary Linux networking, for example:
 
 ```sh
@@ -135,7 +139,7 @@ for its own backlog rejection; the helper does not double-count it. GET_INFO
 retains the original transport counters and fault diagnostics, including
 records received and intentionally dropped while the netdev was down.
 
-## Offline evidence and remaining gates
+## Initial offline evidence and deployment gates
 
 Artifacts/logs live under
 `/var/lib/shelley/work/mx-packet/native-netdev/`. Saved qualified source/build
@@ -203,7 +207,8 @@ or hardware safety. The guest's optional comparison to an older October 6
 initramfs found a preexisting init-text mismatch; that failed comparison is
 retained, while the current unchanged-builder/default-content tests pass.
 
-Before deployment/performance claims: build for the exact host kernel, review
+The subsequent hardware report records completion for its one-board scope.
+For another deployment/performance claim: build for the exact host kernel, review
 the combined source, then separately authorize isolated one-CPU hardware
 qualification. Check actual interface/control ownership, ping/UDP/TCP,
 backpressure, CPU use and latency, long one-way/duplex integrity, administrative

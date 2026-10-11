@@ -93,8 +93,11 @@ alongside the core/ABI headers and records its input SHA-256 in the manifest.
 No interface address, route, namespace, NAT, bridge, TUN or daemon is activated
 by the build/initramfs. Operators must explicitly configure an isolated,
 test-only interface after independent hardware/deployment authorization.
-This native path is offline-tested, **not** covered by the earlier raw/TUN
-hardware qualification; it changes neither recovery nor exclusive-memory gates.
+This native path is not covered by the earlier raw/TUN results. Its separate
+[October 10 native hardware run](../../../doc/Maxion/MailboxPacketNativeNetdevQualification.md)
+qualified bounded IPv4 operation on one board/one guest CPU, including two fresh
+boots and explicit fences. It changes neither recovery nor exclusive-memory
+gates and does not qualify IPv6, SMP or indefinite operation.
 
 ## Optional packet-tools initramfs (no startup activation)
 

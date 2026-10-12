@@ -6,6 +6,12 @@
 bounded firmware getters, an isolated exact-kernel build and offline source
 review. This is **not a hardware deployment or qualification**.
 
+**Later, user-authorized card-0 preparation:** see the
+[18:31:53 handoff](MailboxPacketAifoundry1Card0Preparation.md).
+It adds kernel compatibility and an exact-BDF packet selector, and stages
+artifacts, but activation remains blocked on verified console/recovery access.
+The survey's source observations below describe its earlier commit/state.
+
 **Card 0 is the closer match to the existing recipe. Card 1 requires a new
 Linux memory layout.** Both remain gated by administrator-approved ownership,
 reviewed target firmware, SP/Maxion consoles and independent recovery.

@@ -37,6 +37,32 @@ module parameter `mx_packet=1` requests the endpoint. Keep it unset for normal
 operation. Enabling/deploying this prototype still requires the separately
 reviewed firmware, card ownership and hardware qualification procedure.
 
+The optional read-only module parameter `mx_packet_bdf` restricts **packet
+startup only** to one exact canonical PCI name, including domain and function
+(for example `0000:2a:00.0`). Its default empty string preserves the existing
+all-eligible-device behavior. Nonempty values are compared byte-for-byte with
+`pci_name()`; there is no prefix matching, list syntax, whitespace trimming or
+case normalization. Malformed or unknown names match no device and create no
+packet endpoints. Excluded devices return before any packet DIR snapshot, RNG,
+candidate mapping or endpoint creation, even if their firmware advertises a
+valid packet capability. This applies to both raw and native modes.
+
+For a **reviewed future configuration only**, an illustrative module-options
+line selecting native mode on one BDF is:
+
+```text
+options et-soc1 mx_packet=1 mx_packet_netdev=1 mx_packet_bdf=0000:2a:00.0
+```
+
+Replace that illustrative BDF with the independently verified BDF of the
+authorized card; a card index or `/dev/etN` number is not a BDF. The selector
+alone does not enable packets or bypass any capability/safety gate. It cannot
+be changed at runtime. Ordinary PCI binding, management/operations nodes and
+MSI behavior remain unchanged on every card. **Module unload still affects all
+bound cards; this is not per-card unload or reset isolation.** This option is
+not deployment authorization: installation/activation remains blocked until
+the required console/recovery and card-ownership checks are verified.
+
 Before mapping, the driver requires the approved, CRC-covered management DIR
 capability from `et-common-libs/include/transports/mxpacket/discovery.h`. Old or
 feature-disabled firmware advertises no capability and causes **no candidate-page
@@ -201,6 +227,13 @@ cc -std=c99 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
   -o /path/to/offline-output/discovery-test
 /path/to/offline-output/discovery-test
 ```
+
+The host frontend runner covers mock kernel versions 5.15, 6.8, 6.11, 6.12 and
+7.0, with only the appropriate unaligned header usable (the upstream header
+move was in 6.12). It also checks that raw and native control opens disable
+seek/positional-I/O modes and have no seek callback. These are frontend contract
+tests, not actual kernel builds or VFS syscall tests; target kernels still need
+their own build and qualification.
 
 Commands above are from the repository root. Tests cover absent/invalid
 capability and bounds/alias rejection, actual 72-byte management-header layouts,

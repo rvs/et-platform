@@ -116,7 +116,12 @@ static inline void cancel_delayed_work_sync(struct delayed_work *w) {
     while (atomic_load(&w->running)) { assert(++spins < 10000000); sched_yield(); }
 }
 struct inode { int unused; };
-struct file { void *private_data; unsigned int f_flags; };
+#define FMODE_READ 0x1
+#define FMODE_WRITE 0x2
+#define FMODE_LSEEK 0x4
+#define FMODE_PREAD 0x8
+#define FMODE_PWRITE 0x10
+struct file { void *private_data; unsigned int f_flags, f_mode; };
 
 struct file_operations {
     void *owner;
@@ -129,8 +134,10 @@ struct file_operations {
     long (*compat_ioctl)(struct file *,unsigned int,unsigned long);
     loff_t (*llseek)(struct file *,loff_t,int);
 };
-static inline loff_t no_llseek(struct file *f, loff_t offset, int whence) { (void)f; (void)offset; (void)whence; return -ESPIPE; }
-static inline int nonseekable_open(struct inode *i,struct file *f) { (void)i; (void)f; return 0; }
+/* Match Linux nonseekable_open; intentionally do not supply obsolete no_llseek. */
+static inline int nonseekable_open(struct inode *i,struct file *f) {
+    (void)i; f->f_mode &= ~(FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE); return 0;
+}
 static inline void poll_wait(struct file *f, wait_queue_head_t *q, poll_table *p) {
     (void)f;
     if (!p) return;
@@ -168,7 +175,8 @@ static inline unsigned long copy_to_user(void *dst,const void *src,size_t n) {
     return 0;
 }
 static inline unsigned long copy_from_user(void *dst,const void *src,size_t n) { return copy_to_user(dst,src,n); }
-struct device { int unused; };
+struct device { const char *name; };
+static inline const char *dev_name(const struct device *d) { return d->name; }
 struct miscdevice { int minor; const char *name; const struct file_operations *fops; unsigned int mode; struct device *parent; };
 static int mock_misc_error;
 static unsigned mock_misc_registers, mock_misc_deregisters;
@@ -225,11 +233,13 @@ static bool mock_rng=true, mock_unmapped, mock_wc_conflict;
 static uint32_t mock_page[1024];
 static unsigned int mock_reads, mock_writes, mock_packet_reads, mock_packet_writes;
 static unsigned int mock_maps, mock_unmaps;
+static unsigned int mock_rng_checks, mock_random_calls;
 static void (*mock_read_hook)(void);
 static u32 (*mock_read_value)(u32 offset,u32 value);
 static void (*mock_write_at)(u32 offset,u32 value);
-static inline bool rng_is_initialized(void) { return mock_rng; }
-static inline void get_random_bytes(void *dst,size_t size) { memset(dst,0x9d,size); }
+static inline bool rng_is_initialized(void) { mock_rng_checks++; return mock_rng; }
+static inline void get_random_bytes(void *dst,size_t size) { mock_random_calls++; memset(dst,0x9d,size); }
+static inline const char *pci_name(const struct pci_dev *p) { return dev_name(&p->dev); }
 static inline struct pci_dev *pci_dev_get(struct pci_dev *p) { p->refs++; return p; }
 static inline void pci_dev_put(struct pci_dev *p) { p->refs--; }
 static inline u64 pci_resource_start(struct pci_dev *p,unsigned int bar) { return p->start[bar]; }
@@ -266,13 +276,6 @@ static inline void iowrite32(u32 value,void *address) {
     }
     mock_writes++;
     u8 *p=address; p[0]=value; p[1]=value>>8; p[2]=value>>16; p[3]=value>>24;
-}
-static inline void put_unaligned_le32(u32 value,void *address) {
-    u8 *p=address; p[0]=value; p[1]=value>>8; p[2]=value>>16; p[3]=value>>24;
-}
-static inline u32 get_unaligned_le32(const void *address) {
-    const u8 *p=address;
-    return (u32)p[0]|((u32)p[1]<<8)|((u32)p[2]<<16)|((u32)p[3]<<24);
 }
 #define dev_warn(device,...) ((void)(device))
 #define dev_info(device,...) ((void)(device))

@@ -65,6 +65,7 @@ static void init_page(void)
 	mock_privileged = true; mock_copy_fail = false; mock_interrupt = false; mock_after_copy = NULL; mock_cancel_hook = NULL; mock_read_hook = NULL;
 	mock_maps = mock_unmaps = mock_packet_reads = mock_packet_writes = 0;
 	mock_reads = mock_writes = 0;
+	mock_rng_checks = mock_random_calls = 0;
 	mock_schedules = 0; mock_last_delay = 0;
 	mock_copy_mutex = frontend_io_mutex = NULL;
 	mock_read_value = NULL; mock_write_at = NULL; before_frontend_recv = NULL;
@@ -75,6 +76,7 @@ static void setup(struct fixture *f)
 {
 	u8 *d, *r;
 	memset(f, 0, sizeof(*f)); init_page();
+	f->pci.dev.name = "0000:2a:00.0";
 	f->pci.start[0] = 0x100000000000ULL;
 	f->pci.length[0] = 0x800000000ULL;
 	f->pci.flags[0] = IORESOURCE_MEM;
@@ -100,6 +102,7 @@ static void setup(struct fixture *f)
 	le32(d + 10, et_packet_dir_crc(d + 16, 64));
 	f->peer_io.io = mock_page;
 	mx_packet = true;
+	mx_packet_bdf = "";
 	mx_packet_netdev = false; mx_packet_poll_us = MXP_NET_POLL_US_DEFAULT;
 	mock_net_create_error = mock_misc_error = 0;
 	mock_net_creates = mock_net_stops = mock_net_destroys = 0;
@@ -107,6 +110,18 @@ static void setup(struct fixture *f)
 	mock_misc_publish = NULL; mock_net_stop_hook = NULL; mock_net_destroy_hook = NULL;
 }
 static struct et_packet *dev(struct fixture *f) { return f->et.packet; }
+static void open_nonseekable(struct fixture *f)
+{
+	/* Start with the VFS open defaults so omitting nonseekable_open fails.
+	 * Test raw and native control fds: no lseek callback or positional I/O.
+	 * This checks the frontend contract, not execution of real VFS syscalls.
+	 */
+	const struct file_operations *ops = dev(f)->misc.fops;
+	f->file.f_mode = FMODE_READ | FMODE_WRITE | FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
+	CHECK(ops->open(NULL, &f->file) == 0);
+	CHECK(f->file.f_mode == (FMODE_READ | FMODE_WRITE));
+	CHECK(ops->llseek == NULL);
+}
 static void tick(struct fixture *f)
 {
 	dev(f)->work.scheduled = false;
@@ -119,7 +134,7 @@ static void probe(struct fixture *f)
 	mock_copy_mutex = frontend_io_mutex = &dev(f)->lock;
 	CHECK(mock_maps == 1 && mock_packet_reads > 0 && mock_packet_writes > 0);
 	f->file.private_data = &dev(f)->misc; f->file.f_flags = O_NONBLOCK;
-	CHECK(et_packet_open(NULL, &f->file) == 0);
+	open_nonseekable(f);
 }
 static void up(struct fixture *f)
 {
@@ -134,6 +149,75 @@ static void cleanup(struct fixture *f)
 {
 	et_packet_release(NULL, &f->file); et_packet_remove(&f->et);
 	CHECK(f->pci.refs == 0 && !f->et.packet);
+}
+static void check_no_packet_start(struct fixture *f)
+{
+	CHECK(!dev(f) && !f->et.packet_reserved && !f->pci.refs);
+	CHECK(!mock_reads && !mock_writes && !mock_packet_reads && !mock_packet_writes);
+	CHECK(!mock_rng_checks && !mock_random_calls && !mock_maps && !mock_unmaps);
+	CHECK(!mock_misc_registers && !mock_net_creates && !mock_schedules);
+	CHECK(f->et.mgmt.is_initialized && f->et.ops.is_initialized);
+	CHECK(f->et.mgmt.dir == f->mgmt && f->et.ops.dir == f->ops);
+}
+static void test_bdf_selector(void)
+{
+	struct fixture f;
+	const char *names[] = {"0000:2a:00.0", "0000:2b:00.0"};
+	char selected[] = "0000:2a:00.0"; /* distinct storage from pci_name */
+	char rejected[][32] = {
+		"0000:2b:00.0", "0001:2a:00.0", "0000:2a:01.0", "0000:2a:00.1",
+		"0000:2a:00", "0000:2a:", "0000", "2a:00.0", "0000:2a:00.0extra",
+		"0000:2a:00.0 ", " 0000:2a:00.0", "0000:2A:00.0", "*",
+		"0000:2a:00.8", "0000:2a:00.0,0000:2b:00.0", "not-a-bdf",
+	};
+
+	for (unsigned native = 0; native < 2; native++) {
+		/* Empty/default retains all-eligible behavior, not just card zero. */
+		for (unsigned i = 0; i < 2; i++) {
+			setup(&f); CHECK(!mx_packet_bdf[0]);
+			f.pci.dev.name = names[i]; mx_packet_netdev = native;
+			CHECK(!strcmp(pci_name(&f.pci), names[i]));
+			et_packet_start(&f.et);
+			CHECK(dev(&f) && dev(&f)->registered && dev(&f)->net_mode == native);
+			CHECK(mock_maps == 1 && mock_rng_checks == 1 && mock_random_calls == 1);
+			et_packet_remove(&f.et); CHECK(!f.pci.refs);
+		}
+		/* The same selector activates one BDF and excludes the other even
+		 * though both fixtures advertise a valid packet capability.
+		 */
+		for (unsigned i = 0; i < 2; i++) {
+			setup(&f); f.pci.dev.name = names[i];
+			mx_packet_bdf = selected; mx_packet_netdev = native;
+			et_packet_start(&f.et);
+			if (!i) {
+				CHECK(dev(&f) && dev(&f)->registered && dev(&f)->net_mode == native);
+				CHECK(mock_maps == 1 && mock_rng_checks == 1 && mock_random_calls == 1);
+				CHECK(mock_misc_registers == 1 && mock_net_creates == native);
+				et_packet_remove(&f.et); CHECK(!f.pci.refs);
+			} else {
+				check_no_packet_start(&f);
+			}
+		}
+		for (unsigned i = 0; i < sizeof(rejected) / sizeof(rejected[0]); i++) {
+			setup(&f); mx_packet_bdf = rejected[i]; mx_packet_netdev = native;
+			et_packet_start(&f.et); check_no_packet_start(&f);
+		}
+		/* Selection does not itself enable packets or bypass capability/RNG. */
+		setup(&f); mx_packet_bdf = selected; mx_packet_netdev = native; mx_packet = false;
+		et_packet_start(&f.et); check_no_packet_start(&f);
+		setup(&f); mx_packet_bdf = selected; mx_packet_netdev = native;
+		le16(f.mgmt + 4, 136); le16(f.mgmt + 6, 1);
+		le32(f.mgmt + 16, et_packet_dir_crc(f.mgmt + 80, 56));
+		et_packet_start(&f.et);
+		CHECK(!dev(&f) && !mock_maps && !mock_rng_checks && !mock_random_calls);
+		CHECK(!mock_packet_reads && !mock_packet_writes && !mock_misc_registers && !mock_net_creates);
+		setup(&f); mx_packet_bdf = selected; mx_packet_netdev = native; mock_rng = false;
+		et_packet_start(&f.et);
+		CHECK(!dev(&f) && mock_rng_checks == 1 && !mock_random_calls && !mock_maps);
+		CHECK(!mock_packet_reads && !mock_packet_writes && !mock_misc_registers && !mock_net_creates);
+	}
+	setup(&f); /* Never leave a stack-backed selector or nondefault fixture state. */
+	puts("host BDF selector: exact raw/native activation; excluded/partial/malformed names have zero DIR/RNG/map/endpoint access; empty permits both BDFs PASS");
 }
 static void test_discovery_gate(void)
 {
@@ -1027,7 +1111,7 @@ static void native_probe(struct fixture *f)
 	CHECK(mock_net_poll_us == MXP_NET_POLL_US_DEFAULT);
 	mock_copy_mutex = frontend_io_mutex = &dev(f)->lock;
 	f->file.private_data = &dev(f)->misc; f->file.f_flags = O_NONBLOCK;
-	CHECK(et_packet_open(NULL, &f->file) == 0);
+	open_nonseekable(f);
 }
 static int native_service(struct fixture *f)
 {
@@ -1387,6 +1471,8 @@ static void test_native_early_control_quiesce(void)
 
 int main(void)
 {
+	CHECK(!mx_packet_bdf[0]); /* actual module default, before any fixture reset */
+	test_bdf_selector();
 	test_demand_read_poll_retention();
 	test_registered_poll_again_bounded(); test_registered_poll_real_credit_retry();
 	test_registered_poll_terminal_and_not_up();

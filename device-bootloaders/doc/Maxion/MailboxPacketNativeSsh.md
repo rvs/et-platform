@@ -7,6 +7,10 @@ rebooting, restaging, reflashing or changing either packet driver**.
 Linux and the SSH server were left running. This is a dated handoff, not a
 continuing-state guarantee or production security certification.
 
+This is not a copy-and-run recipe for every server. The later
+[aifoundry3 readiness survey](MailboxPacketAifoundry3Readiness.md) records
+its different kernel, shared-card policy and firmware/console/recovery gates.
+
 ## Connect
 
 On **esperanto-soc5**:

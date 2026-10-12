@@ -90,6 +90,16 @@ autonomous private SSH initramfs, host lifecycle refresh and packet-independent
 shutdown receipts still need implementation and qualification; existing staged
 artifacts were not relabeled as headless or deployed.
 
+**October 12, 2026, 07:58:50 PDT: authorized soc5 hardware checks.**
+The [headless-readiness report](MailboxPacketSoc5HeadlessReadiness.md) records
+3/3 successful management STATUS samples and EPIPE rejection of a new open
+on the retired packet endpoint, without UART, reset, staging or driver changes.
+The separate 9front bring-up had already cleanly ended Linux/SSH on October 11
+and left its RAM-root guest running. That guest was not disturbed. The old
+SSH/user-session instructions are now explicitly historical. This run is not
+a fresh Linux/SSH or UART-free boot qualification; implementation and an
+intentional handoff from 9front remain necessary.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

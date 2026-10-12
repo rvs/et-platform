@@ -1,5 +1,12 @@
 # SSH into the running Maxion Linux session
 
+**Historical session — ended October 11, 2026.** The separate 9front bring-up
+cleanly fenced and replaced this Linux/SSH session. The
+[October 12 soc5 hardware check](MailboxPacketSoc5HeadlessReadiness.md) found
+the old holder closed and packet endpoint terminal. The instructions below
+describe the earlier handoff, not currently available SSH access. Do not reuse
+its keys/bootstrap for a new guest or try to warm-rearm the retired session.
+
 **October 11, 2026, 11:37:27 PDT (`2026-10-11T11:37:27-07:00`).**
 The user-requested SSH setup was added to the
 [existing native-IP session](MailboxPacketNativeUserSession.md), **without

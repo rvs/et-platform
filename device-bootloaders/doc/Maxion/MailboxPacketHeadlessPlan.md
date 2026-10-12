@@ -4,6 +4,12 @@
 Target: aifoundry1 card 0. The existing user authorization remains in force.
 This review performed no SSH, UART, device access or other hardware operation.
 
+**October 12 follow-up:** the user selected esperanto-soc5 for hardware testing.
+The [readiness checks](MailboxPacketSoc5HeadlessReadiness.md) passed existing
+management access with the old packet session fenced, but discovered that a
+separate task had replaced Linux with 9front. No headless implementation was
+deployed, and the running 9front RAM session was left untouched.
+
 ## Corrected requirement
 
 **No SP UART0 or Maxion UART1 connection or serial interaction is required by

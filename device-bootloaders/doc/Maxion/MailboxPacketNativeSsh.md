@@ -10,6 +10,8 @@ continuing-state guarantee or production security certification.
 This is not a copy-and-run recipe for every server. The later
 [aifoundry3 readiness survey](MailboxPacketAifoundry3Readiness.md) records
 its different kernel, shared-card policy and firmware/console/recovery gates.
+The [aifoundry1 two-card survey](MailboxPacketAifoundry1Readiness.md) additionally
+identifies card 1's required memory relocation and shared-driver/instance isolation.
 
 ## Connect
 

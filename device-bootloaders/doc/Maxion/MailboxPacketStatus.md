@@ -82,6 +82,14 @@ firmware candidate and destination-verified staging. No driver/firmware/service
 activation occurred: verified SP/Maxion console and independent recovery access
 are still missing. Both cards and the original soc5 session were left unchanged.
 
+**Subsequent October 11 direction: UART-free provisioning and operation.**
+The [headless plan](MailboxPacketHeadlessPlan.md) records the source-reviewed
+replacement for the current SP-UART arm and guest serial-shell workflow.
+UART is not an inherent SSH/boot requirement. One-use host-controlled activation,
+autonomous private SSH initramfs, host lifecycle refresh and packet-independent
+shutdown receipts still need implementation and qualification; existing staged
+artifacts were not relabeled as headless or deployed.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

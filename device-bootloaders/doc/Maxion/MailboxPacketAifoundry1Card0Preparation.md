@@ -7,6 +7,13 @@ explicitly authorized proceeding with **card 0**, with full rights.
 That authorization was accepted. The remaining stop is **technical access and
 recovery**, not a request to repeat the authorization.
 
+**Subsequent user direction: eliminate both UART dependencies.** The
+[headless implementation plan](MailboxPacketHeadlessPlan.md) replaces the
+serial-based workflow below with host-controlled activation, autonomous SSH
+and independent management-side shutdown receipts. The current staged image
+does not yet implement it. Do not treat this historical UART prerequisite as
+the requirement for the new design.
+
 **Prepared and staged, not deployed.** No card reset, firmware write,
 module installation/load/unload, DKMS change, service stop, clock/TDP change,
 network configuration or guest boot occurred. Card 1 and the working soc5

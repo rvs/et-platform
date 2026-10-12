@@ -1,5 +1,11 @@
 # Live native-IP session for the user
 
+**Historical session — ended October 11, 2026.** A separate task completed
+both local fences, closed the owners and replaced Linux with 9front. See the
+[October 12 soc5 check](MailboxPacketSoc5HeadlessReadiness.md). The fd6/fd9,
+console and SSH instructions below belong to the retired Linux session;
+they do not describe the current guest.
+
 **Operator handoff: October 10, 2026, 22:10:38 PDT
 (`2026-10-10T22:10:38-07:00`).** At the user's explicit request, Maxion Linux
 was booted with a fresh packet session and **left running**, not fenced/stopped.

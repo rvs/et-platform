@@ -12,9 +12,16 @@
 #include <linux/poll.h>
 #include <linux/random.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
 #include <linux/workqueue.h>
+/* Upstream moved asm/unaligned.h to linux/unaligned.h in v6.12. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+#include <linux/unaligned.h>
+#else
 #include <asm/unaligned.h>
+#endif
 
 #include "et_pci_dev.h"
 #include "et_packet_discovery.h"
@@ -28,6 +35,10 @@
 static bool mx_packet;
 module_param(mx_packet, bool, 0400);
 MODULE_PARM_DESC(mx_packet, "Enable experimental PC-MX packet endpoint (default off; safe firmware capability required)");
+
+static char *mx_packet_bdf = "";
+module_param(mx_packet_bdf, charp, 0400);
+MODULE_PARM_DESC(mx_packet_bdf, "Restrict packet startup to this exact PCI BDF (empty: all eligible devices)");
 
 static bool mx_packet_netdev;
 module_param(mx_packet_netdev, bool, 0400);
@@ -560,7 +571,7 @@ static const struct file_operations et_packet_fops = {
 #ifdef CONFIG_COMPAT
 	.compat_ioctl = compat_ptr_ioctl,
 #endif
-	.llseek = no_llseek,
+	.llseek = NULL, /* nonseekable_open also disables positional I/O */
 };
 
 static void et_packet_stop_object(struct et_packet *p, bool quiesce)
@@ -897,6 +908,11 @@ warn:
 void et_packet_start(struct et_pci_dev *et_dev)
 {
 	if (!mx_packet)
+		return;
+	/* Exact canonical PCI name only: no partial matches or normalization.
+	 * Reject before any packet DIR snapshot, RNG, mapping or publication.
+	 */
+	if (mx_packet_bdf[0] && strcmp(mx_packet_bdf, pci_name(et_dev->pdev)))
 		return;
 	mutex_lock(&et_dev->packet_lock);
 	/* Legacy map/install and destroy paths hold their respective init mutex.

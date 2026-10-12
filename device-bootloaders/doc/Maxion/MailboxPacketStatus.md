@@ -62,6 +62,12 @@ execution through the existing isolated link. Interactive PTY, negative auth/
 forwarding checks and a small legacy-SCP roundtrip passed; both packet controls
 remain retained and healthy. Linux/SSH were left running for the user.
 
+**October 11, 2026, 17:20:31 PDT: aifoundry3 feasibility survey.**
+The [readiness report](MailboxPacketAifoundry3Readiness.md) records an exact
+Linux7 build-only probe and the remaining ownership/firmware/console/recovery
+gates. No module was loaded and no card, firmware, service or networking
+configuration was changed there. This is not a second hardware qualification.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

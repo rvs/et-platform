@@ -68,6 +68,13 @@ Linux7 build-only probe and the remaining ownership/firmware/console/recovery
 gates. No module was loaded and no card, firmware, service or networking
 configuration was changed there. This is not a second hardware qualification.
 
+**October 11, 2026, 17:38:33 PDT: aifoundry1 cards 0 and 1 surveyed.**
+The [two-card readiness report](MailboxPacketAifoundry1Readiness.md) records
+bounded revision/memory getters and another Linux7 build-only PASS. Card 0
+reports 32 GB; card 1 reports 16 GB and cannot use the current high Linux RAM
+window unchanged. Shared-driver maintenance affects both cards. No deployment
+was performed; firmware, ownership and console/recovery gates remain.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

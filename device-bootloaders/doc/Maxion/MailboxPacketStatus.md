@@ -75,6 +75,13 @@ reports 32 GB; card 1 reports 16 GB and cannot use the current high Linux RAM
 window unchanged. Shared-driver maintenance affects both cards. No deployment
 was performed; firmware, ownership and console/recovery gates remain.
 
+**October 11, 2026, 18:31:53 PDT: user-authorized card-0 preparation.**
+The [preparation handoff](MailboxPacketAifoundry1Card0Preparation.md) records
+the exact-kernel driver build, new exact-BDF packet selector, target-specific
+firmware candidate and destination-verified staging. No driver/firmware/service
+activation occurred: verified SP/Maxion console and independent recovery access
+are still missing. Both cards and the original soc5 session were left unchanged.
+
 ## Qualification boundary — completed October 10, 2026, 10:13:20 PDT
 
 The earlier `picocom` ownership block is historical, not the current outcome.

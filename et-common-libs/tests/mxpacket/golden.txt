@@ -1,0 +1,6 @@
+ABI v1 golden serialized record (40 bytes)
+Payload=01 23 45 67 89; pad=00 00 00; sequence=ffffffff.
+Host nonce words=01234567 89abcdef fedcba98 76543210.
+CRC32C(header CRC word zero + payload + padding)=defd2bb0.
+Record LE hex=4d58523105000101ffffffffb02bfdde67452301efcdab8998badcfe103254760123456789000000.
+CRC32C ASCII123456789=e3069283.

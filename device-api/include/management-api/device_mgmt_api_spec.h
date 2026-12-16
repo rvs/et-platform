@@ -114,6 +114,7 @@ enum DM_CMD
     DM_CMD_GET_FRU = 71,                                /**<  */
     DM_CMD_SET_VMIN_LUT = 72,                           /**<  */
     DM_CMD_GET_VMIN_LUT = 73,                           /**<  */
+    DM_CMD_MAXION_CTL = 75,                             /**< Control ET-Maxion boot (BL2 with LINUX_MODE enabled) */
     DM_CMD_MDI_BEGIN = 128,                             /**<  */
     DM_CMD_MDI_SELECT_HART = 128,                       /**<  */
     DM_CMD_MDI_UNSELECT_HART = 129,                     /**<  */
@@ -296,6 +297,23 @@ enum ACTIVE_POWER_MANAGEMENT
     ACTIVE_POWER_MANAGEMENT_TURN_ON = 1,  /**<  */
     ACTIVE_POWER_MANAGEMENT_INVALID = 2,  /**<  */
 };
+
+typedef uint8_t maxion_ctl_op_e;
+/*! \enum MAXION_CTL_OP
+    \brief Operation selector for DM_CMD_MAXION_CTL
+*/
+enum MAXION_CTL_OP
+{
+    MAXION_CTL_OP_STATUS = 0, /**< Only report (reset state, boot parameters, boot-stub mailbox) */
+    MAXION_CTL_OP_STOP = 1,   /**< Hold the four cores in warm reset and write back + invalidate their L2 (the I/O-shire cache);
+                                   stage a new image through BAR0 AFTER this, not before */
+    MAXION_CTL_OP_START = 2,  /**< STOP, then install the boot stub + parameter block, release the cores, wake the harts in
+                                   hartmask, wait settle_ms and report. entry == 0 means: (re)load the MAXION_BL1 flash region */
+    MAXION_CTL_OP_WAKE = 3,   /**< Assert CLINT MSIP for the selected harts; does not change the boot parameters */
+    MAXION_CTL_OP_MAX = 4,    /**<  */
+};
+
+#define MAXION_BOOT_FLAG_QUIET 0x1u /**< Suppress the boot stub's UART1 banner */
 
 typedef uint8_t mdi_hart_selection_flag_e;
 

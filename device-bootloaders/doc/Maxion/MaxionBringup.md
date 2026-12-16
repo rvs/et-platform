@@ -21,6 +21,10 @@ the DTB address (zero for the flash path, which expects an embedded DTB), and
 `a2` points to the stub parameter block. The stub console is PU UART1 at
 `0x12007000`, 115200 8N1 (`ttyUSB3` on the tested PCIe dev card).
 
+The stub source is `src/Maxion/Bootrom/bootrom.S`. A C implementation with the
+same contract is in `src/Maxion/Bootrom/c/`. It is selected with
+`-DMAXION_BOOTROM_C=ON` and has not been tested on silicon; see its README.
+
 ## Boot an image staged by the host
 
 With a BL2 build that enables `LINUX_MODE`, the host can send

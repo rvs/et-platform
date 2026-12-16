@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Boot Maxion payloads from the optional `MAXION_BL1` flash region or stage them
   from the host with `DM_CMD_MAXION_CTL`. The boot stub reports per-hart progress
   and traps to the SP and hands off to the payload in machine mode.
+- Prototype C implementation of the Maxion boot stub, selected with
+  `MAXION_BOOTROM_C`, with host and emulator tests against `bootrom.S`.
 ### Changed
 - [SW-21990] fix of retry logic in thermal power monitor to avoid infinite retries
 - [SW-22053] Move enabling of PMIC interrupts to the end of the SP boot sequence

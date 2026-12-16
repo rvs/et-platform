@@ -876,6 +876,26 @@ int Master_Minion_Reset(void)
     UPDATE_ALL_SHIRE(shiremask, CONFIG_SHIRE_NEIGH, 1 /* Enable SC */, 0xf /* Enable all Neigh */,
                      false, false)
 
+#if !(FAST_BOOT || TEST_FRAMEWORK)
+    /* The minion images are built with -fno-zero-initialized-in-bss and have no .bss: their
+       globals get their initial values only from the image load. Reload the images, in the
+       same state as at boot (all minion threads disabled, shire caches and neighs enabled), so
+       the restarted MM doesn't run with the data of the previous run. Without this, the MM
+       workers see Launch_Wait still set, start before the dispatcher re-initialises the host
+       queues, and the HP SQ comes back dead whenever its tail wasn't 0 */
+    {
+        uint64_t reload_start = timer_get_ticks_count();
+
+        status = Minion_Load_Authenticate_Firmware();
+        Log_Write(LOG_LEVEL_CRITICAL, "Master_Minion_Reset: minion FW reload status %d in %lu us\n",
+                  status, timer_get_ticks_count() - reload_start);
+        if (status != STATUS_SUCCESS)
+        {
+            return status;
+        }
+    }
+#endif
+
     /* Re initialize SP-MM services */
     status = SP_MM_Iface_Init();
     if (status != STATUS_SUCCESS)
